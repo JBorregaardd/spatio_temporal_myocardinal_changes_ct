@@ -21,6 +21,14 @@
     `<VALVE_DATA_DIR>/classify/<run>/<run>.csv` with an open/closed column per valve. `review` lists the labelled scans where the model disagrees with `labels.csv`; relabel
     them with `uv run side_project/valve_planes/label_valves.py <planes folder> --only <ids file>`. Settings are in `side_project/valve_planes/valve_config.yaml`, paths in `.env`
     (`VALVE_DATA_DIR`, `GLOVITA_DIR`, optional `VALVE_PLANES_DIR`). See `side_project/valve_planes/REMOTE_TRAINING.md`.
+    The valves over the cardiac cycle of the multiphase CFA-2 scans: classify the grid phases with `valve.py classify
+    --images /storage/DTU-CFA-2_v2/NIFTI --image-pattern "{id}.nii.gz" --segmentations
+    /storage/DTU-CFA-2_v2/TotalSegmentator --segmentation-pattern
+    "{id}/segmentations/heartchambers_highres/heartchambers_highres.nii.gz" --run CFA2_phases` (`--limit 60` = 3
+    patients), then `uv run side_project/valve_planes/valve_cycle.py --run CFA2_phases --n 5` plots per patient the LV
+    and LA volume over the R-R interval (from `cfa/volume_curves.py`) above a strip with P(open) of both valves, and
+    writes `cycle_phases.csv` and `cycle_summary.csv` (valve states per patient, e.g. phases with both valves open) to
+    `<VALVE_DATA_DIR>/classify/CFA2_phases/cycle/`.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
