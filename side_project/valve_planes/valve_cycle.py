@@ -4,7 +4,7 @@ Needs the chamber volumes of every phase from ``cfa/volume_curves.py`` (``<PROJE
 the classifications of the same scans from ``valve.py classify`` (``<VALVE_DATA_DIR>/classify/<run>/<run>.csv``, scan
 ids ``CFA-2_<id>_<phase>``). Per patient a figure shows the LV and LA blood pool volume against the point in the R-R
 interval (the curve is closed from 95% to the 0% of the next beat, and the high-res best phase is marked) above a strip
-with the probability that the aortic and mitral valve is open in each phase. Writes to
+with the classification (open or closed) of the aortic and mitral valve in each phase. Writes to
 ``<VALVE_DATA_DIR>/classify/<run>/cycle/``:
 
     cycle_<patient>.png   one figure per patient
@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 import typer
 from dotenv import load_dotenv
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import Patch
 
 from valve import REPO_ROOT, console, load_paths
 from valve_plots import BLUE_RAMP, INK_MUTED, INK_SECONDARY, SERIES, plt
@@ -34,7 +34,7 @@ from valve_plots import BLUE_RAMP, INK_MUTED, INK_SECONDARY, SERIES, plt
 VALVES = ("aortic", "mitral")
 SCAN_ID = r"(?P<patient_id>CFA-2_\d+)_(?P<phase_pct>\d{2})"
 CYCLE_FOLDER = "cycle"
-OPEN_CMAP = LinearSegmentedColormap.from_list("p_open", ["#f0efec", *BLUE_RAMP[2:]])
+STATE_COLORS = {"open": BLUE_RAMP[5], "closed": "#e4e3df", "failed": "white"}
 
 app = typer.Typer(help=__doc__.splitlines()[0], add_completion=False)
 
@@ -159,17 +159,16 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
 
     for row, valve in enumerate(VALVES):
         for _, phase in phases.iterrows():
-            p_open = phase[f"{valve}_p_open"]
-            color = OPEN_CMAP(p_open) if np.isfinite(p_open) else "white"
+            state = phase[valve] if phase[valve] in STATE_COLORS else "failed"
             strip.add_patch(
                 plt.Rectangle(
                     (phase["phase_pct"] - 2.5, row - 0.45),
                     5,
                     0.9,
-                    facecolor=color,
-                    edgecolor="white" if np.isfinite(p_open) else INK_MUTED,
+                    facecolor=STATE_COLORS[state],
+                    edgecolor=INK_MUTED if state == "failed" else "white",
                     lw=1,
-                    hatch=None if np.isfinite(p_open) else "///",
+                    hatch="///" if state == "failed" else None,
                 )
             )
     strip.set(
@@ -182,9 +181,16 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
     strip.invert_yaxis()
     strip.spines[["left", "bottom"]].set_visible(False)
     strip.tick_params(axis="y", length=0)
-    colorbar = fig.colorbar(plt.cm.ScalarMappable(cmap=OPEN_CMAP), ax=[ax, strip], fraction=0.025, pad=0.02)
-    colorbar.set_label("P(open)", color=INK_SECONDARY)
-    colorbar.outline.set_edgecolor(INK_MUTED)
+    handles = [
+        Patch(
+            facecolor=STATE_COLORS[state],
+            edgecolor=INK_MUTED if state == "failed" else "none",
+            hatch="///" if state == "failed" else None,
+            label=state,
+        )
+        for state in STATE_COLORS
+    ]
+    strip.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8, handlelength=1.2)
     fig.savefig(path, dpi=160, bbox_inches="tight")
     plt.close(fig)
 

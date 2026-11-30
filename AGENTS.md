@@ -25,7 +25,7 @@
     `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. The valves over the
     cardiac cycle of the multiphase CFA-2 scans: `uv run side_project/valve_planes/valve.py classify --env-prefix CFA`
     (`--limit 60` = 3 patients), then `uv run side_project/valve_planes/valve_cycle.py --n 5` plots per patient the LV
-    and LA volume over the R-R interval (from `cfa/volume_curves.py`) above a strip with P(open) of both valves, and
+    and LA volume over the R-R interval (from `cfa/volume_curves.py`) above a strip with the open/closed state of both valves, and
     writes `cycle_phases.csv` and `cycle_summary.csv` (valve states per patient, e.g. phases with both valves open) to
     `<VALVE_DATA_DIR>/classify/CFA/cycle/`.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
