@@ -86,6 +86,7 @@ def test_cli_writes_figures_and_tables(tmp_path: Path, monkeypatch) -> None:
     classify_path, curves_path = write_inputs(tmp_path)
     monkeypatch.setenv("VALVE_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("GLOVITA_DIR", str(tmp_path))
+    monkeypatch.setenv("VALVE_RESULTS_DIR", str(tmp_path / "results"))
     out = tmp_path / "out"
     result = CliRunner().invoke(
         valve_cycle.app,
@@ -94,3 +95,16 @@ def test_cli_writes_figures_and_tables(tmp_path: Path, monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert (out / "cycle_CFA-2_0001.png").is_file() and not (out / "cycle_CFA-2_0002.png").exists()
     assert len(pd.read_csv(out / "cycle_summary.csv")) == 2
+
+
+def test_cli_reads_classify_csv_from_results_then_legacy_folder(tmp_path: Path, monkeypatch) -> None:
+    classify_path, curves_path = write_inputs(tmp_path)
+    legacy = tmp_path / "data" / "classify" / "CFA"
+    legacy.mkdir(parents=True)
+    classify_path.rename(legacy / "CFA.csv")
+    monkeypatch.setenv("VALVE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("GLOVITA_DIR", str(tmp_path))
+    monkeypatch.setenv("VALVE_RESULTS_DIR", str(tmp_path / "results"))
+    result = CliRunner().invoke(valve_cycle.app, ["--curves", str(curves_path), "--n", "1"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "results" / "classify" / "CFA" / "cycle" / "cycle_CFA-2_0001.png").is_file()

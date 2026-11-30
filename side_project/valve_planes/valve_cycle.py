@@ -1,11 +1,11 @@
 """Plot the LV and LA volume over the R-R interval of multiphase CFA-2 scans together with the valve classifications.
 
 Needs the chamber volumes of every phase from ``cfa/volume_curves.py`` (``<PROJECT_ROOT>/df/cfa/volume_curves.csv``) and
-the classifications of the same scans from ``valve.py classify`` (``<VALVE_DATA_DIR>/classify/<run>/<run>.csv``, scan
+the classifications of the same scans from ``valve.py classify`` (``results/classify/<run>/<run>.csv``, scan
 ids ``CFA-2_<id>_<phase>``). Per patient a figure shows the LV and LA blood pool volume against the point in the R-R
 interval (the curve is closed from 95% to the 0% of the next beat, and the high-res best phase is marked) above a strip
 with the classification (open or closed) of the aortic and mitral valve in each phase. Writes to
-``<VALVE_DATA_DIR>/classify/<run>/cycle/``:
+``results/classify/<run>/cycle/`` of the side project (``VALVE_RESULTS_DIR``):
 
     cycle_<patient>.png   one figure per patient
     cycle_phases.csv      one row per patient and phase: volumes and the classification of both valves
@@ -201,20 +201,24 @@ def main(
         "CFA", help="Name of the classify run of the CFA-2 grid phases (default: CFA, from --env-prefix CFA)."
     ),
     classifications: Optional[str] = typer.Option(
-        None, help="Classify CSV; default <VALVE_DATA_DIR>/classify/<run>/<run>.csv."
+        None,
+        help="Classify CSV; default results/classify/<run>/<run>.csv (older runs: <VALVE_DATA_DIR>/classify/<run>).",
     ),
     curves: Optional[str] = typer.Option(
         None, help="volume_curves.csv of cfa/volume_curves.py; default <PROJECT_ROOT>/df/cfa/volume_curves.csv."
     ),
     patients: Optional[list[str]] = typer.Option(None, "--patient", help="Patient ids to plot; repeatable."),
     n: int = typer.Option(5, help="Without --patient: plot the first N classified patients (0 plots all)."),
-    output: Optional[str] = typer.Option(None, help="Output folder; default <VALVE_DATA_DIR>/classify/<run>/cycle."),
+    output: Optional[str] = typer.Option(None, help="Output folder; default results/classify/<run>/cycle."),
 ) -> None:
     """Plot the volume curves with the valve classifications and summarise the valve states per patient."""
     paths = load_paths()
     load_dotenv(REPO_ROOT / ".env")
-    run_dir = paths.data_dir / "classify" / run
+    run_dir = paths.classify_results(run)
     classifications_path = Path(classifications) if classifications else run_dir / f"{run}.csv"
+    legacy_path = paths.data_dir / "classify" / run / f"{run}.csv"
+    if not classifications and not classifications_path.is_file() and legacy_path.is_file():
+        classifications_path = legacy_path
     curves_path = (
         Path(curves)
         if curves

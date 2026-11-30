@@ -27,9 +27,15 @@ CGPS CT + TotalSegmentator ──valve_planes.py──► <id>_valves.json (valv
 
 | What | Path on the remote |
 | --- | --- |
-| Data (CT, outputs, crops) | `/data/Data/JERI/data/CGPS10_ED_ES` |
+| Data (CT, planes, crops, labels) | `/data/Data/JERI/data/CGPS10_ED_ES` |
 | This repo | `~/spatio_temporal_myocardinal_changes_ct` |
-| GloViTa clone | `~/image_classification` |
+| GloViTa clone (runs, checkpoints) | `~/image_classification` |
+| Tables and plots | `~/spatio_temporal_myocardinal_changes_ct/side_project/valve_planes/results` |
+
+The data folder holds only data and the GloViTa run folders only the models (and their `.pt` predictions); every
+table and plot goes to `results/` in this repo (`VALVE_RESULTS_DIR` in `.env` to put it elsewhere):
+`results/runs/<valve>/<run folder name>/` for `test`, `plots` and `review`, and `results/classify/<run>/` for
+`classify` and `valve_cycle.py`. Runs tested before this keep their tables in the run folder; they are still found.
 
 The setup commands (steps 1–3) use these paths directly. Training and testing (steps 4–6) go through `valve.py`, which
 reads the data and GloViTa paths from the repo-root `.env`. Add these two lines to
@@ -243,8 +249,8 @@ uv run side_project/valve_planes/valve.py errors mitral
 
 - `test` and `review` predict in batches of `--batch-size 8` scans; lower it if the GPU runs out of memory (see step 7).
 - `test` evaluates the latest mitral run (`--run <part of the run name>` for another run) and prints accuracy, balanced
-  accuracy, macro F1, AUROC and the confusion matrix. It saves `test_metrics.json`, `test_predictions.pt` and
-  `test_predictions.csv` in the run folder. A run that was already tested shows its stored results instead of
+  accuracy, macro F1, AUROC and the confusion matrix. It saves `test_metrics.json` and `test_predictions.csv` in
+  `results/runs/<valve>/<run folder name>/` and `test_predictions.pt` in the run folder. A run that was already tested shows its stored results instead of
   evaluating again (`--force` to override), so the test split is not used by accident.
 - **Ensemble of the folds**: every fold's best checkpoint predicts P(open) for each test scan, and the five
   probabilities are averaged; the scan is called open when the mean is above 0.5 (GloViTa's `infer` does this when
@@ -264,7 +270,7 @@ uv run side_project/valve_planes/valve.py errors mitral
 uv run side_project/valve_planes/valve.py plots mitral
 ```
 
-Writes PNGs to `<run folder>/plots/` (open them in VS Code over SSH):
+Writes PNGs to `results/runs/<valve>/<run folder name>/plots/` (open them in VS Code over SSH):
 
 - `training_curves_fold<k>.png`, one per fold (`training_curves.png` without cross-validation): train and validation
   loss per epoch, and below it validation AUROC, balanced accuracy and F1, with the best checkpoint marked. Works during
@@ -285,13 +291,14 @@ so they look slightly noisier.
 ```bash
 uv run side_project/valve_planes/valve.py review mitral
 uv run side_project/valve_planes/label_valves.py /data/Data/JERI/data/CGPS10_ED_ES/valve_planes \
-    --only <run folder>/review/mitral_to_relabel.txt
+    --only side_project/valve_planes/results/runs/mitral/<run folder name>/review/mitral_to_relabel.txt
 ```
 
 - `review` lets the ensemble of the fold models predict every scan labelled open or closed in the current
   `labels.csv`, ignoring the splits, and lists the scans where prediction and label disagree, most confident first.
   The model has trained on most of these scans, so this finds suspicious labels; it is not a performance measure.
-- It writes `<run folder>/review/all_predictions.csv`, `disagreements.csv` and `<valve>_to_relabel.txt`. The
+- It writes `all_predictions.csv`, `disagreements.csv` and `<valve>_to_relabel.txt` to
+  `results/runs/<valve>/<run folder name>/review/` (the `.pt` predictions stay in the run folder). The
   temporary GloViTa dataset lives in `<VALVE_DATA_DIR>/review/<valve>/` (its `images/` is a symlink to the crops).
 - `label_valves.py --only` shows only the listed scans (several files can be given, e.g. one per valve). Labels are
   saved to `labels.csv` as usual. Afterwards export the crops again (step 2), retrain and test.
@@ -329,12 +336,14 @@ uv run side_project/valve_planes/valve.py classify \
   a crop takes about 5.7 GB per layer for a batch of 32 scans, so one inference at GloViTa's default batch size can
   fill most of a 32 GB GPU. Training uses batches of 2 in bf16 and never gets near that. The batch size does not
   change the predictions, apart from rounding.
-- It writes `<VALVE_DATA_DIR>/classify/<run>/<run>.csv` (`--output` for another folder) with one row per scan:
+- It writes `results/classify/<run>/<run>.csv` with one row per scan:
   `scan_id`, `aortic`, `aortic_p_open`, `mitral`, `mitral_p_open` and `image`, where the valve columns are `open`,
-  `closed`, or `failed` if no valve plane or crop could be made. The models and counts go to `<run>_summary.json`.
+  `closed`, or `failed` if no valve plane or crop could be made. The models and counts go to `<run>_summary.json` and
+  scans without planes or crops to `failed.csv`, next to it.
   It prints how many scans had each valve closed and open, and a table of the aortic and mitral states together.
-- `--run` defaults to the name of the images folder. The valve planes and crops are kept in the output folder, so a
-  rerun with the same `--run` skips the scans that are already done. `--limit 5` is a quick test.
+- `--run` defaults to the name of the images folder. The valve planes, crops and predictions are kept in
+  `<VALVE_DATA_DIR>/classify/<run>/` (`--output` for another folder), so a rerun with the same `--run` skips the scans
+  that are already done. `--limit 5` is a quick test.
 
 ## What to watch out for
 

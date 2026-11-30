@@ -72,6 +72,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     glovita_dir.mkdir()
     monkeypatch.setenv("VALVE_DATA_DIR", str(data_dir))
     monkeypatch.setenv("GLOVITA_DIR", str(glovita_dir))
+    monkeypatch.setenv("VALVE_RESULTS_DIR", str(tmp_path / "results"))
     return data_dir, glovita_dir
 
 
@@ -344,7 +345,7 @@ def test_cli_plots_writes_all_figures(env: tuple[Path, Path]) -> None:
     result = CliRunner().invoke(valve.app, ["plots", "mitral"])
     assert result.exit_code == 0, result.output
     for name in ("training_curves.png", "confusion_matrix.png", "misclassified_scans.png"):
-        assert (fold.parent / "plots" / name).stat().st_size > 0
+        assert (data_dir.parent / "results" / "runs" / "mitral" / fold.parent.name / "plots" / name).stat().st_size > 0
 
 
 def test_cli_plots_writes_one_curve_per_fold(env: tuple[Path, Path]) -> None:
@@ -354,7 +355,7 @@ def test_cli_plots_writes_one_curve_per_fold(env: tuple[Path, Path]) -> None:
         make_run(glovita_dir / "experiments", RUN_NAME, crops, [0.6, 0.9], True, fold, cv_folds=2)
     result = CliRunner().invoke(valve.app, ["plots", "aortic"])
     assert result.exit_code == 0, result.output
-    plots = glovita_dir / "experiments" / "generic_3d_dataset" / RUN_NAME / "plots"
+    plots = data_dir.parent / "results" / "runs" / "aortic" / RUN_NAME / "plots"
     assert sorted(path.name for path in plots.glob("*.png")) == [
         "training_curves_fold0.png",
         "training_curves_fold1.png",
@@ -485,3 +486,19 @@ def test_progress_loader_reports_each_pass_and_passes_attributes_on(capsys: pyte
         "@progress 0 0 2", "@progress 0 1 2", "@progress 0 2 2",
         "@progress 1 0 2", "@progress 1 1 2", "@progress 1 2 2",
     ]  # fmt: skip
+
+
+def test_run_result_prefers_the_results_folder_over_the_run_folder(env: tuple[Path, Path]) -> None:
+    _, glovita_dir = env
+    make_run(glovita_dir / "experiments", RUN_NAME, "/data/crops/mitral", [0.7], done=True)
+    paths = valve.load_paths()
+    experiment = valve.select_experiment(paths, "mitral", None)
+    new = paths.results_dir / "runs" / "mitral" / RUN_NAME / "test_metrics.json"
+    assert valve.run_result(paths.results_dir, experiment, "test_metrics.json") == new
+    (experiment.path / "test_metrics.json").write_text('{"F1": 0.5}')
+    assert valve.run_result(paths.results_dir, experiment, "test_metrics.json") == experiment.path / "test_metrics.json"
+    new.parent.mkdir(parents=True)
+    new.write_text('{"F1": 0.9}')
+    assert valve.run_result(paths.results_dir, experiment, "test_metrics.json") == new
+    assert valve.summarize_experiment(experiment, paths.results_dir)["test"] == {"F1": 0.9}
+    assert paths.classify_results("CFA") == paths.results_dir / "classify" / "CFA"
