@@ -12,12 +12,9 @@ with the probability that the aortic and mitral valve is open in each phase. Wri
     cycle_summary.csv     one row per patient: ED and ES phase, the number of phases with each valve open, with both
                           open (not physiological), both closed and failed classifications
 
-Example:
-    uv run side_project/valve_planes/valve.py classify --images /storage/DTU-CFA-2_v2/NIFTI --image-pattern "{id}.nii.gz" \\
-        --segmentations /storage/DTU-CFA-2_v2/TotalSegmentator \\
-        --segmentation-pattern "{id}/segmentations/heartchambers_highres/heartchambers_highres.nii.gz" \\
-        --run CFA2_phases --limit 60
-    uv run side_project/valve_planes/valve_cycle.py --run CFA2_phases
+Example (with the CFA_* variables of .env.example set):
+    uv run side_project/valve_planes/valve.py classify --env-prefix CFA --limit 60 --workers 8
+    uv run side_project/valve_planes/valve_cycle.py
 """
 from __future__ import annotations
 
@@ -194,7 +191,9 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
 
 @app.command()
 def main(
-    run: str = typer.Option("CFA2_phases", help="Name of the classify run of the CFA-2 grid phases."),
+    run: str = typer.Option(
+        "CFA", help="Name of the classify run of the CFA-2 grid phases (default: CFA, from --env-prefix CFA)."
+    ),
     classifications: Optional[str] = typer.Option(
         None, help="Classify CSV; default <VALVE_DATA_DIR>/classify/<run>/<run>.csv."
     ),

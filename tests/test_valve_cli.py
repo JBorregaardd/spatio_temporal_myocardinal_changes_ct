@@ -411,6 +411,17 @@ def test_cli_classify_without_input_says_so(env: tuple[Path, Path], monkeypatch:
     assert "No input: pass --images or set IMAGE_FOLDER" in result.output
 
 
+def test_cli_classify_env_prefix_reads_prefixed_variables(
+    env: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(valve, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setenv("IMAGE_FOLDER", str(env[0]))
+    monkeypatch.delenv("CFA_IMAGE_FOLDER", raising=False)
+    result = CliRunner().invoke(valve.app, ["classify", "aortic", "--env-prefix", "cfa"])
+    assert result.exit_code == 1
+    assert "No input: pass --images or set CFA_IMAGE_FOLDER" in result.output
+
+
 def test_classification_rows_has_a_column_per_valve_and_marks_failures() -> None:
     scans = {"A": "a.nii.gz", "B": "b.nii.gz"}
     predictions = {

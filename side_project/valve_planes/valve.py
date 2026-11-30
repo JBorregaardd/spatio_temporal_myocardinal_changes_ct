@@ -1416,7 +1416,15 @@ def classify(
         None, help="Segmentation file name pattern; default SEGMENTATION_PATTERN in .env, else {id}.heart.nii.gz."
     ),
     run: Optional[str] = typer.Option(
-        None, "--run", help="Name of this classification, used for the CSV, e.g. CGPS10_ED; default the images folder."
+        None,
+        "--run",
+        help="Name of this classification, used for the CSV, e.g. CGPS10_ED; default the --env-prefix, else the "
+        "images folder.",
+    ),
+    env_prefix: Optional[str] = typer.Option(
+        None,
+        help="Read the defaults from <PREFIX>_IMAGE_FOLDER, <PREFIX>_IMAGE_PATTERN, <PREFIX>_SEGMENTATION_FOLDER and "
+        "<PREFIX>_SEGMENTATION_PATTERN in .env instead, e.g. CFA for the multiphase CFA-2 scans.",
     ),
     aortic_model: Optional[str] = typer.Option(
         None, help="Trained aortic run folder name or a unique part of it; default: the latest aortic run."
@@ -1449,11 +1457,14 @@ def classify(
     paths = load_paths()
     chosen = {valve.value for valve in valves} if valves else {valve.value for valve in Valve}
     valve_names = [valve.value for valve in Valve if valve.value in chosen]
-    image_dir = input_folder(images, "IMAGE_FOLDER", "--images")
-    segmentation_dir = input_folder(segmentations, "SEGMENTATION_FOLDER", "--segmentations")
-    image_pattern = image_pattern or os.environ.get("IMAGE_PATTERN") or "{id}.img.nii.gz"
-    segmentation_pattern = segmentation_pattern or os.environ.get("SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
-    run_name = run or image_dir.name
+    prefix = f"{env_prefix.upper()}_" if env_prefix else ""
+    image_dir = input_folder(images, f"{prefix}IMAGE_FOLDER", "--images")
+    segmentation_dir = input_folder(segmentations, f"{prefix}SEGMENTATION_FOLDER", "--segmentations")
+    image_pattern = image_pattern or os.environ.get(f"{prefix}IMAGE_PATTERN") or "{id}.img.nii.gz"
+    segmentation_pattern = (
+        segmentation_pattern or os.environ.get(f"{prefix}SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
+    )
+    run_name = run or (env_prefix.upper() if env_prefix else image_dir.name)
     out_dir = Path(output).expanduser() if output else paths.data_dir / "classify" / run_name
     model_names = {"aortic": aortic_model, "mitral": mitral_model}
     models = {valve: select_experiment(paths, valve, model_names[valve]) for valve in valve_names}
