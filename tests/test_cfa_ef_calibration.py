@@ -13,6 +13,7 @@ from ef_calibration import (  # noqa: E402
     coefficient_table,
     cross_validate,
     design_table,
+    diagnostics,
     es_phase_weights,
     fit_models,
     performance,
@@ -106,3 +107,11 @@ def test_fitted_models_beat_the_uncorrected_proxy_in_cross_validation() -> None:
     assert abs(results.loc["linear", "bias"]) < abs(results.loc["uncorrected", "bias"])
     coefficients = coefficient_table(table, n_bootstrap=20, seed=0)
     assert (coefficients["ci_low"] <= coefficients["estimate"] + 1e-9).all()
+
+
+def test_diagnostics_has_one_row_per_check_and_phase() -> None:
+    curves, patients = synthetic_curves()
+    checks = diagnostics(design_table(curves, patients, es_phase_weights(None)))
+    assert len(checks) == 2 + 2 * 5
+    own = checks.set_index("comparison").loc["EF: best phase to true ESV"]
+    assert own["mean_diff"] < 0 and own["r"] > 0.9

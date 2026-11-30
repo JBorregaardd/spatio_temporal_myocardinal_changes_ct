@@ -291,6 +291,45 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
     return pd.DataFrame(rows)
 
 
+def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
+    """Where the proxy loses information: the agreement of each proxy with its true counterpart, without fitting.
+
+    Rows: the proxy EF with the ES volume at each ES phase, the proxy EF with the true ESV (only the best phase as ED
+    proxy, i.e. an ES scan exactly at end-systole), the best-phase volume vs the EDV and the ES volume at each phase vs
+    the ESV.
+
+    Args:
+        table: Rows from ``design_table``.
+
+    Returns:
+        One row per comparison with ``comparison``, ``es_phase_pct`` (missing when it does not apply), ``n``, ``r``
+        (Pearson), ``mean_diff`` and ``sd_diff`` (proxy - true).
+    """
+
+    def row(comparison: str, phase: float, proxy: pd.Series, truth: pd.Series) -> dict[str, object]:
+        diff = proxy - truth
+        r = float(np.corrcoef(proxy, truth)[0, 1])
+        return {
+            "comparison": comparison,
+            "es_phase_pct": phase,
+            "n": len(proxy),
+            "r": r,
+            "mean_diff": diff.mean(),
+            "sd_diff": diff.std(),
+        }
+
+    patients = table.drop_duplicates("patient_id")
+    own_es = (patients["v_best_ml"] - patients["esv_ml"]) / patients["v_best_ml"] * 100
+    rows = [
+        row("EF: best phase to true ESV", np.nan, own_es, patients["ef_true"]),
+        row("EDV: best phase volume", np.nan, patients["v_best_ml"], patients["edv_ml"]),
+    ]
+    for phase, rows_at in table.groupby("es_phase_pct"):
+        rows.append(row("EF: best phase to ES phase", phase, rows_at["ef_proxy"], rows_at["ef_true"]))
+        rows.append(row("ESV: ES phase volume", phase, rows_at["v_es_ml"], rows_at["esv_ml"]))
+    return pd.DataFrame(rows)
+
+
 def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], phase: float, path: Path) -> None:
     """Plot the true vs proxy EF at one ES phase with the lines of the linear models, and Bland-Altman plots.
 
@@ -385,6 +424,8 @@ if __name__ == "__main__":
     coefficients.to_csv(output_dir / "coefficients.csv", index=False)
     predictions.to_csv(output_dir / "predictions.csv", index=False)
     excluded.to_csv(output_dir / "excluded.csv", index=False)
+    checks = diagnostics(table)
+    checks.to_csv(output_dir / "diagnostics.csv", index=False)
     if args.plot_phase in weights.index:
         plot(predictions, fit_models(table), args.plot_phase, output_dir / "ef_calibration.png")
 
@@ -392,4 +433,5 @@ if __name__ == "__main__":
         f"\nCross-validated agreement with the true EF (percentage points):\n{results.round(2).to_string(index=False)}"
     )
     print(f"\nCoefficients (all patients, 95% bootstrap CI):\n{coefficients.round(3).to_string(index=False)}")
+    print(f"\nProxy vs true, unfitted (proxy - true):\n{checks.round(2).to_string(index=False)}")
     print(f"\nSaved in {output_dir}")
