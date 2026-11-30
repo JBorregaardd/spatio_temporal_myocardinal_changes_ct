@@ -31,7 +31,10 @@
     a filmstrip of the valve-plane images (en face and long axis A) of every phase with the classification (from
     `<VALVE_DATA_DIR>/classify/CFA/valve_planes/`; `--no-filmstrip` to skip), and
     writes `cycle_phases.csv` and `cycle_summary.csv` (valve states per patient, e.g. phases with both valves open) to
-    `side_project/valve_planes/results/classify/CFA/cycle/`.
+    `side_project/valve_planes/results/classify/CFA/cycle/`. The image noise per phase (SD of HU in the eroded LV and LA
+    blood pool, to check whether ECG dose modulation makes the systolic phases noisier; with the high-res best phase
+    for comparison) is measured with `uv run side_project/valve_planes/phase_noise.py --n 10 --workers 8` (reads the
+    `CFA_*` variables) and saved with a plot in `side_project/valve_planes/results/cfa_noise/`.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
