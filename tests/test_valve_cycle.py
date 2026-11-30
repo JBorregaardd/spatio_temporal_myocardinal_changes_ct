@@ -108,3 +108,21 @@ def test_cli_reads_classify_csv_from_results_then_legacy_folder(tmp_path: Path, 
     result = CliRunner().invoke(valve_cycle.app, ["--curves", str(curves_path), "--n", "1"])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "results" / "classify" / "CFA" / "cycle" / "cycle_CFA-2_0001.png").is_file()
+
+
+def test_plot_filmstrip_counts_found_images(tmp_path: Path) -> None:
+    from PIL import Image
+
+    classify_path, curves_path = write_inputs(tmp_path)
+    table = cycle_table(pd.read_csv(curves_path), read_classifications(classify_path))
+    phases = table[table["patient_id"] == "CFA-2_0001"]
+    planes = tmp_path / "planes"
+    planes.mkdir()
+    for phase in (0, 35):
+        for valve in ("aortic", "mitral"):
+            Image.fromarray(np.full((16, 16), 100, dtype=np.uint8)).save(
+                planes / f"CFA-2_0001_{phase:02d}_{valve}_en_face.png"
+            )
+    out = tmp_path / "filmstrip.png"
+    assert valve_cycle.plot_filmstrip(phases, planes, out) == 4
+    assert out.stat().st_size > 0

@@ -7,10 +7,12 @@ interval (the curve is closed from 95% to the 0% of the next beat, and the high-
 with the classification (open or closed) of the aortic and mitral valve in each phase. Writes to
 ``results/classify/<run>/cycle/`` of the side project (``VALVE_RESULTS_DIR``):
 
-    cycle_<patient>.png   one figure per patient
-    cycle_phases.csv      one row per patient and phase: volumes and the classification of both valves
-    cycle_summary.csv     one row per patient: ED and ES phase, the number of phases with each valve open, with both
-                          open (not physiological), both closed and failed classifications
+    cycle_<patient>.png      one figure per patient
+    filmstrip_<patient>.png  the valve-plane images (en face and long axis A) of every phase with the classification,
+                             from the valve_planes folder of the classify run (--no-filmstrip to skip)
+    cycle_phases.csv         one row per patient and phase: volumes and the classification of both valves
+    cycle_summary.csv        one row per patient: ED and ES phase, the number of phases with each valve open, with both
+                             open (not physiological), both closed and failed classifications
 
 Example (with the CFA_* variables of .env.example set):
     uv run side_project/valve_planes/valve.py classify --env-prefix CFA --limit 60 --workers 8
@@ -35,6 +37,7 @@ VALVES = ("aortic", "mitral")
 SCAN_ID = r"(?P<patient_id>CFA-2_\d+)_(?P<phase_pct>\d{2})"
 CYCLE_FOLDER = "cycle"
 STATE_COLORS = {"open": BLUE_RAMP[5], "closed": "#e4e3df", "failed": "white"}
+FILMSTRIP_VIEWS = ("en_face", "long_axis_a")
 
 app = typer.Typer(help=__doc__.splitlines()[0], add_completion=False)
 
@@ -195,6 +198,92 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
     plt.close(fig)
 
 
+def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tuple[str, ...] = FILMSTRIP_VIEWS) -> int:
+    """Plot the valve-plane images of every phase of one patient in a row per valve and view, with the classification.
+
+    The images are the PNGs that ``valve.py classify`` saved with the valve planes (``<scan>_<valve>_<view>.png``),
+    i.e. what the classifier's crops are centred on. The column titles give the phase and mark ED and ES (largest and
+    smallest LV volume); under the views of each valve a row of cells shows the classification.
+
+    Args:
+        phases: The patient's rows of ``cycle_table``.
+        planes_dir: The ``valve_planes`` folder of the classify run.
+        path: Output PNG.
+        views: Views to show per valve, e.g. ``en_face`` and ``long_axis_a``.
+
+    Returns:
+        The number of images found.
+    """
+    from PIL import Image
+
+    patient_id = phases["patient_id"].iloc[0]
+    lv = phases.dropna(subset=["lv_volume_ml"])
+    marks = {}
+    if len(lv):
+        marks[lv.loc[lv["lv_volume_ml"].idxmax(), "phase_pct"]] = "ED"
+        marks[lv.loc[lv["lv_volume_ml"].idxmin(), "phase_pct"]] = "ES"
+    rows = [(valve, view) for valve in VALVES for view in (*views, "state")]
+    ratios = [0.22 if view == "state" else 1 for _, view in rows]
+    n_columns = len(phases)
+    fig, axes = plt.subplots(
+        len(rows),
+        n_columns,
+        figsize=(0.95 * n_columns + 1.2, sum(ratios) * 0.95 + 0.8),
+        gridspec_kw={"height_ratios": ratios, "hspace": 0.06, "wspace": 0.04},
+        squeeze=False,
+    )
+    found = 0
+    for column, (_, phase) in enumerate(phases.iterrows()):
+        scan_id = f"{patient_id}_{phase['phase_pct']:02.0f}"
+        mark = marks.get(phase["phase_pct"])
+        axes[0, column].set_title(f"{phase['phase_pct']:g}%" + (f"\n{mark}" if mark else ""), fontsize=8, loc="center")
+        for row, (valve, view) in enumerate(rows):
+            ax = axes[row, column]
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if view == "state":
+                state = phase[valve] if phase[valve] in STATE_COLORS else "failed"
+                ax.set_facecolor(STATE_COLORS[state])
+                ax.text(
+                    0.5,
+                    0.5,
+                    state,
+                    ha="center",
+                    va="center",
+                    fontsize=6.5,
+                    transform=ax.transAxes,
+                    color="white" if state == "open" else INK_SECONDARY,
+                )
+                for spine in ax.spines.values():
+                    spine.set_visible(False)
+                continue
+            png = planes_dir / f"{scan_id}_{valve}_{view}.png"
+            if png.is_file():
+                ax.imshow(np.asarray(Image.open(png)), cmap="gray", vmin=0, vmax=255)
+                found += 1
+            else:
+                ax.text(
+                    0.5, 0.5, "missing", ha="center", va="center", fontsize=6.5, transform=ax.transAxes, color=INK_MUTED
+                )
+            for spine in ax.spines.values():
+                spine.set_edgecolor(INK_MUTED if mark else "white")
+    for row, (valve, view) in enumerate(rows):
+        label = "prediction" if view == "state" else view.replace("_", " ")
+        axes[row, 0].set_ylabel(
+            f"{valve.capitalize()}\n{label}",
+            fontsize=8,
+            rotation=0,
+            ha="right",
+            va="center",
+            labelpad=6,
+            color=INK_SECONDARY,
+        )
+    fig.suptitle(f"{patient_id}: valve planes over the R-R interval", x=0.01, ha="left", fontsize=11, fontweight="bold")
+    fig.savefig(path, dpi=130, bbox_inches="tight")
+    plt.close(fig)
+    return found
+
+
 @app.command()
 def main(
     run: str = typer.Option(
@@ -210,6 +299,12 @@ def main(
     patients: Optional[list[str]] = typer.Option(None, "--patient", help="Patient ids to plot; repeatable."),
     n: int = typer.Option(5, help="Without --patient: plot the first N classified patients (0 plots all)."),
     output: Optional[str] = typer.Option(None, help="Output folder; default results/classify/<run>/cycle."),
+    filmstrip: bool = typer.Option(
+        True, help="Also plot the valve-plane images of every phase (filmstrip_<patient>.png) next to the curves."
+    ),
+    planes: Optional[str] = typer.Option(
+        None, help="valve_planes folder of the classify run; default <VALVE_DATA_DIR>/classify/<run>/valve_planes."
+    ),
 ) -> None:
     """Plot the volume curves with the valve classifications and summarise the valve states per patient."""
     paths = load_paths()
@@ -247,9 +342,16 @@ def main(
     out_dir = Path(output) if output else run_dir / CYCLE_FOLDER
     out_dir.mkdir(parents=True, exist_ok=True)
     best = volumes[volumes["series"] == "best"].drop_duplicates("patient_id").set_index("patient_id")
+    planes_dir = Path(planes) if planes else paths.data_dir / "classify" / run / "valve_planes"
+    if filmstrip and not planes_dir.is_dir():
+        console.print(f"[yellow]No valve planes at {planes_dir}; skipping the filmstrips (--planes).[/yellow]")
+        filmstrip = False
     for patient_id in chosen:
         best_row = best.loc[patient_id] if patient_id in best.index else None
-        plot_cycle(table[table["patient_id"] == patient_id], best_row, out_dir / f"cycle_{patient_id}.png")
+        rows = table[table["patient_id"] == patient_id]
+        plot_cycle(rows, best_row, out_dir / f"cycle_{patient_id}.png")
+        if filmstrip and not plot_filmstrip(rows, planes_dir, out_dir / f"filmstrip_{patient_id}.png"):
+            console.print(f"[yellow]{patient_id}: no valve-plane images in {planes_dir}.[/yellow]")
     table.to_csv(out_dir / "cycle_phases.csv", index=False)
     summary = cycle_summary(table)
     summary.to_csv(out_dir / "cycle_summary.csv", index=False)
