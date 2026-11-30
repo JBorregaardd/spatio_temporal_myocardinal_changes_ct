@@ -40,7 +40,13 @@
     (ED+10% to ES-5%), filling (ES+10% to ED-5%) or transition from the LV volume curve, the accuracy against the
     expected state per window is computed, and the per-patient correlation and slope of P(open) on the relative LV
     volume within a window (shortcut: aortic negative, mitral positive) with patient-bootstrap CIs; saved in
-    `side_project/valve_planes/results/classify/CFA/shortcut/`.
+    `side_project/valve_planes/results/classify/CFA/shortcut/`. CFA-2 phases are added to the training data with
+    `uv run side_project/valve_planes/add_cfa_scans.py --n 30 --workers 8` (`--dry-run` first): it draws patients with a
+    volume curve (not in the classify run `CFA`, which stays for evaluation, nor already added), takes the grid phases
+    at ED, ED+5, ED+10, ED-10, ES-5, ES, ES+5 and ES+10, appends them under new blinded ids to `blinded_key.csv`
+    (phase `CFA_<pct>`), links them into `<VALVE_DATA_DIR>/blinded/`, makes their valve planes in the planes folder and
+    writes the ids to `side_project/valve_planes/results/cfa_labelling/cfa_to_label.txt` for `label_valves.py --only`;
+    then export the crops (the patient-level split is redrawn) and retrain.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
