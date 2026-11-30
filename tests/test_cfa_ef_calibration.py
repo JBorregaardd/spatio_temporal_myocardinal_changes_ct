@@ -16,6 +16,7 @@ from ef_calibration import (  # noqa: E402
     diagnostics,
     es_phase_weights,
     fit_models,
+    own_es_offsets,
     performance,
     qc_patients,
 )
@@ -115,3 +116,19 @@ def test_diagnostics_has_one_row_per_check_and_phase() -> None:
     assert len(checks) == 2 + 2 * 5
     own = checks.set_index("comparison").loc["EF: best phase to true ESV"]
     assert own["mean_diff"] < 0 and own["r"] > 0.9
+
+
+def test_own_es_offsets() -> None:
+    assert own_es_offsets(0).to_dict() == {0.0: 1.0}
+    assert own_es_offsets(5).to_dict() == {-5.0: 0.25, 0.0: 0.5, 5.0: 0.25}
+
+
+def test_own_timing_shifts_from_each_patients_end_systole() -> None:
+    curves, patients = synthetic_curves(3)
+    patients.loc[1, "es_phase_pct"] = 30.0
+    table = design_table(curves, patients, own_es_offsets(5), timing="own")
+    second = table[table["patient_id"] == "p1"].set_index("es_step")
+    assert list(second["es_phase_pct"]) == [25.0, 30.0, 35.0]
+    first = table[table["patient_id"] == "p0"].set_index("es_step")
+    assert first.loc[0.0, "v_es_ml"] == pytest.approx(patients.loc[0, "esv_ml"])
+    assert first.loc[0.0, "ef_proxy"] < first.loc[0.0, "ef_true"]

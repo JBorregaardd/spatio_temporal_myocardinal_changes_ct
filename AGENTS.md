@@ -77,10 +77,13 @@
     (default: the CGPS10 ED and ES file lists with `META_DATA_FILE`; other scans with `--metadata <csv>
     --folder NAME=<nifti folder>` or `--filelist NAME=<txt>`), saved in `df/cfa/scan_phases.csv`. Our own conversion of
     the CGPS10 proxy EF (best phase to ES at ~35% R-R) to the true EF is fitted on CFA-2 with
-    `uv run cfa/ef_calibration.py` (optional `--min-ef 50`; after `volume_curves.py` and `scan_phases.py`, whose CGPS10
-    ES phases weight the CFA-2 rows): it compares the paper's formula with refitted linear, linear + ES phase and
-    EDV/ESV models by grouped cross-validation and saves `performance.csv`, `coefficients.csv` (bootstrap CI),
-    `predictions.csv` and `ef_calibration.png` in `df/cfa/ef_calibration/`.
+    `uv run cfa/ef_calibration.py` (after `volume_curves.py`; optional `--min-ef 50`). The CGPS10 ES scans are timed
+    in ms and follow each patient's systole, so by default (`--es-timing own --es-jitter 5`) the ES volume is taken at
+    each CFA-2 patient's own end-systole shifted by -5/0/+5%; `--es-timing percent` instead uses the CGPS10 ES phase
+    distribution from `scan_phases.py`, unrelated to the patient. It compares the paper's formula with refitted
+    linear, linear + ES phase and EDV/ESV models by grouped cross-validation and saves `performance.csv`,
+    `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
+    `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`.
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 

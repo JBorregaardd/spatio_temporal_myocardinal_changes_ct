@@ -4,8 +4,12 @@
 # In CGPS10 the "ED" scan is the scanner's high-res best diastolic phase (~75% R-R) and the "ES" scan a phase at ~35% R-R (median 35%,
 # 5-95% 27-46%), so the proxy EF = (V_best - V_es) / V_best underestimates the EF. In CFA-2 the same best phase exists, and the 20 grid
 # phases give the true EDV and ESV (maximum and minimum LV volume) and the LV volume at any ES phase p (interpolated).
-# Every CFA-2 patient is used at each grid phase p in the CGPS10 ES range, and the rows are weighted by the share of CGPS10 ES scans at
-# that phase (df/cfa/scan_phases.csv from scan_phases.py; uniform over 25-45% without it), so the fit and its evaluation mimic CGPS10.
+# The CGPS10 ES scans are timed in ms after the R wave (362 +- 53 ms, shortening ~2 ms/bpm), i.e. they follow each patient's systole,
+# while the best (ED) phase is at a fixed ~75%. Two ES timings are therefore modelled (--es-timing):
+#   own      (default) the ES volume at the patient's own end-systole (minimum of the curve) shifted by -jitter, 0 and +jitter percent
+#            with weights 1/4, 1/2, 1/4 (--es-jitter, default 5, one grid step; 0 uses the minimum itself)
+#   percent  every CFA-2 patient at each grid phase p in the CGPS10 ES range, weighted by the share of CGPS10 ES scans at that phase
+#            (df/cfa/scan_phases.csv from scan_phases.py; uniform over 25-45% without it), i.e. ES timing unrelated to the patient
 # Models (all weighted least squares):
 #   uncorrected   EF = EF_proxy
 #   paper         EF = 0.782 * EF_proxy + 20.76
@@ -15,10 +19,11 @@
 # The performance is from 10-fold cross-validation grouped by patient (bias, limits of agreement, RMSE, MAE, r of the predicted vs true
 # EF) and the coefficients are fitted on all patients with a 95% CI from a patient bootstrap.
 # Patients whose curve is implausible (ES phase outside 15-60% or ED phase within 20-75%) are excluded; --min-ef excludes low true EF.
-# Needs df/cfa/volume_curves.csv and patient_curves.csv from volume_curves.py. Saves in <PROJECT_ROOT>/df/cfa/ef_calibration/:
-# performance.csv, coefficients.csv, predictions.csv (cross-validated, one row per patient and ES phase), excluded.csv and
-# ef_calibration.png (true vs proxy EF and Bland-Altman of the cross-validated predictions).
+# Needs df/cfa/volume_curves.csv and patient_curves.csv from volume_curves.py. Saves in <PROJECT_ROOT>/df/cfa/ef_calibration_<timing>/:
+# performance.csv, coefficients.csv, predictions.csv (cross-validated, one row per patient and ES phase), excluded.csv,
+# diagnostics.csv and ef_calibration.png (true vs proxy EF and Bland-Altman of the cross-validated predictions).
 # e.g. uv run cfa/ef_calibration.py
+#      uv run cfa/ef_calibration.py --es-timing percent
 #################################################################################################################################################
 
 import argparse
@@ -50,6 +55,7 @@ ES_PHASE_LIMITS = (15.0, 60.0)
 ED_PHASE_GAP = (20.0, 75.0)
 HEART_RATE_LIMITS = (30.0, 150.0)
 GRID_STEP = 5.0
+TIMINGS = ("own", "percent")
 MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes")
 COLORS = {
     "uncorrected": "#52514e",
@@ -104,27 +110,49 @@ def es_phase_weights(scan_phases: pd.DataFrame | None) -> pd.Series:
     return weights.rename("weight")
 
 
-def design_table(curves: pd.DataFrame, patients: pd.DataFrame, weights: pd.Series) -> pd.DataFrame:
+def own_es_offsets(jitter: float) -> pd.Series:
+    """Weights of the shifts of the ES phase from the patient's own end-systole.
+
+    Args:
+        jitter: Shift in percent of the R-R interval; 0 uses the end-systole itself.
+
+    Returns:
+        Weights summing to 1 indexed by the shift: 1 at 0 without jitter, else 1/4, 1/2, 1/4 at -jitter, 0, +jitter.
+    """
+    if jitter == 0:
+        return pd.Series([1.0], index=pd.Index([0.0], name="es_offset_pct"))
+    return pd.Series([0.25, 0.5, 0.25], index=pd.Index([-jitter, 0.0, jitter], name="es_offset_pct"))
+
+
+def design_table(
+    curves: pd.DataFrame, patients: pd.DataFrame, weights: pd.Series, timing: str = "percent"
+) -> pd.DataFrame:
     """One row per patient and ES phase with the proxy and true volumes and ejection fractions.
 
     Args:
         curves: Table from ``volume_curves.volume_curves``.
         patients: Kept patients from ``qc_patients``.
-        weights: ES phase weights from ``es_phase_weights``.
+        weights: With ``percent`` timing the ES phase weights from ``es_phase_weights``; with ``own`` timing the
+            shift weights from ``own_es_offsets``.
+        timing: ``percent`` (the ES phases themselves) or ``own`` (shifts from the patient's ``es_phase_pct``).
 
     Returns:
-        Rows with ``patient_id``, ``es_phase_pct``, ``weight``, ``v_best_ml``, ``v_es_ml`` (grid LV volume at the ES
-        phase, interpolated), ``edv_ml``, ``esv_ml``, ``ef_true`` and ``ef_proxy`` (percent).
+        Rows with ``patient_id``, ``es_step`` (the ES phase or the shift), ``es_phase_pct``, ``weight``, ``v_best_ml``,
+        ``v_es_ml`` (grid LV volume at the ES phase, interpolated), ``edv_ml``, ``esv_ml``, ``ef_true`` and
+        ``ef_proxy`` (percent).
     """
     grid = curves[(curves["series"] == "grid") & curves["lv_volume_ml"].notna()]
     rows = []
     for patient in patients.itertuples():
         curve = grid[grid["patient_id"] == patient.patient_id]
-        v_es = np.interp(weights.index.to_numpy(), curve["phase_pct"], curve["lv_volume_ml"], period=100)
-        for phase, weight, volume in zip(weights.index, weights.to_numpy(), v_es):
+        steps = weights.index.to_numpy()
+        phases = (patient.es_phase_pct + steps) % 100 if timing == "own" else steps
+        v_es = np.interp(phases, curve["phase_pct"], curve["lv_volume_ml"], period=100)
+        for step, phase, weight, volume in zip(steps, phases, weights.to_numpy(), v_es):
             rows.append(
                 {
                     "patient_id": patient.patient_id,
+                    "es_step": step,
                     "es_phase_pct": phase,
                     "weight": weight,
                     "v_best_ml": patient.best_lv_volume_ml,
@@ -294,7 +322,7 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
 def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
     """Where the proxy loses information: the agreement of each proxy with its true counterpart, without fitting.
 
-    Rows: the proxy EF with the ES volume at each ES phase, the proxy EF with the true ESV (only the best phase as ED
+    Rows: the proxy EF with the ES volume at each ES phase (or shift), the proxy EF with the true ESV (only the best phase as ED
     proxy, i.e. an ES scan exactly at end-systole), the best-phase volume vs the EDV and the ES volume at each phase vs
     the ESV.
 
@@ -302,16 +330,16 @@ def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
         table: Rows from ``design_table``.
 
     Returns:
-        One row per comparison with ``comparison``, ``es_phase_pct`` (missing when it does not apply), ``n``, ``r``
+        One row per comparison with ``comparison``, ``es_step`` (missing when it does not apply), ``n``, ``r``
         (Pearson), ``mean_diff`` and ``sd_diff`` (proxy - true).
     """
 
-    def row(comparison: str, phase: float, proxy: pd.Series, truth: pd.Series) -> dict[str, object]:
+    def row(comparison: str, step: float, proxy: pd.Series, truth: pd.Series) -> dict[str, object]:
         diff = proxy - truth
         r = float(np.corrcoef(proxy, truth)[0, 1])
         return {
             "comparison": comparison,
-            "es_phase_pct": phase,
+            "es_step": step,
             "n": len(proxy),
             "r": r,
             "mean_diff": diff.mean(),
@@ -324,22 +352,24 @@ def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
         row("EF: best phase to true ESV", np.nan, own_es, patients["ef_true"]),
         row("EDV: best phase volume", np.nan, patients["v_best_ml"], patients["edv_ml"]),
     ]
-    for phase, rows_at in table.groupby("es_phase_pct"):
-        rows.append(row("EF: best phase to ES phase", phase, rows_at["ef_proxy"], rows_at["ef_true"]))
-        rows.append(row("ESV: ES phase volume", phase, rows_at["v_es_ml"], rows_at["esv_ml"]))
+    for step, rows_at in table.groupby("es_step"):
+        rows.append(row("EF: best phase to ES phase", step, rows_at["ef_proxy"], rows_at["ef_true"]))
+        rows.append(row("ESV: ES phase volume", step, rows_at["v_es_ml"], rows_at["esv_ml"]))
     return pd.DataFrame(rows)
 
 
-def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], phase: float, path: Path) -> None:
-    """Plot the true vs proxy EF at one ES phase with the lines of the linear models, and Bland-Altman plots.
+def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], step: float, label: str, path: Path) -> None:
+    """Plot the true vs proxy EF at one ES step with the lines of the linear models, and Bland-Altman plots.
 
     Args:
         predictions: Output of ``cross_validate``.
         coefficients: Output of ``fit_models`` on all patients.
-        phase: ES phase of the points.
+        step: ``es_step`` of the points (an ES phase or a shift from the own end-systole).
+        label: Description of the ES timing for the axis and title, e.g. ``35%``.
         path: Output PNG.
     """
-    rows = predictions[predictions["es_phase_pct"] == phase]
+    rows = predictions[predictions["es_step"] == step]
+    phase = rows["es_phase_pct"].mean()
     models = [model for model in MODELS if model != "uncorrected"]
     fig, axes = plt.subplots(1, 1 + len(models), figsize=(4.2 * (1 + len(models)), 4.2))
     ax = axes[0]
@@ -349,7 +379,7 @@ def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], phase: 
     for model in ("paper", "linear", "linear_phase"):
         ax.plot(x, predict(model, coefficients, line), color=COLORS[model], lw=2, label=model)
     ax.plot(x, x, color="#52514e", lw=1, ls="--", label="identity")
-    ax.set(xlabel=f"Proxy EF, best phase to {phase:.0f}% (%)", ylabel="True EF, max to min volume (%)")
+    ax.set(xlabel=f"Proxy EF, best phase to ES at {label} (%)", ylabel="True EF, max to min volume (%)")
     ax.legend(frameon=False, fontsize=8)
     for ax, model in zip(axes[1:], models):
         pred = rows[f"pred_{model}"]
@@ -366,7 +396,7 @@ def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], phase: 
         )
     for ax in axes:
         ax.spines[["top", "right"]].set_visible(False)
-    fig.suptitle(f"CFA-2, ES phase {phase:.0f}% (cross-validated predictions)")
+    fig.suptitle(f"CFA-2, ES at {label} (cross-validated predictions)")
     fig.tight_layout()
     fig.savefig(path, dpi=200)
     plt.close(fig)
@@ -388,7 +418,13 @@ if __name__ == "__main__":
     parser.add_argument("--folds", type=int, default=10, help="Cross-validation folds.")
     parser.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap resamples for the coefficient CIs.")
     parser.add_argument("--seed", type=int, default=0, help="Random seed of the bootstrap.")
-    parser.add_argument("--plot-phase", type=float, default=35.0, help="ES phase of the plotted points.")
+    parser.add_argument("--es-timing", choices=TIMINGS, default="own", help="ES timing to model (default: own).")
+    parser.add_argument(
+        "--es-jitter", type=float, default=GRID_STEP, help="Shift of the own ES phase in percent (default: 5)."
+    )
+    parser.add_argument(
+        "--plot-phase", type=float, default=35.0, help="ES phase of the plotted points (percent timing)."
+    )
     args = parser.parse_args()
 
     input_dir = Path(args.input_dir) if args.input_dir else Path(root) / OUTPUT_FOLDER
@@ -407,18 +443,24 @@ if __name__ == "__main__":
     if len(excluded):
         print(excluded[["patient_id", "ed_phase_pct", "es_phase_pct", "ef_pct", "exclusion"]].to_string(index=False))
 
-    scan_phases_path = Path(args.scan_phases) if args.scan_phases else input_dir / SCAN_PHASES_FILE
-    scan_phases = pd.read_csv(scan_phases_path) if scan_phases_path.is_file() else None
-    weights = es_phase_weights(scan_phases)
-    source = scan_phases_path if scan_phases is not None else "uniform, no scan phases table"
-    print(f"ES phase weights ({source}):\n{weights.round(3).to_string()}")
+    if args.es_timing == "own":
+        weights = own_es_offsets(args.es_jitter)
+        print(f"ES at the patient's own end-systole, shifts:\n{weights.round(3).to_string()}")
+        plot_step, plot_label = 0.0, "own end-systole"
+    else:
+        scan_phases_path = Path(args.scan_phases) if args.scan_phases else input_dir / SCAN_PHASES_FILE
+        scan_phases = pd.read_csv(scan_phases_path) if scan_phases_path.is_file() else None
+        weights = es_phase_weights(scan_phases)
+        source = scan_phases_path if scan_phases is not None else "uniform, no scan phases table"
+        print(f"ES phase weights ({source}):\n{weights.round(3).to_string()}")
+        plot_step, plot_label = args.plot_phase, f"{args.plot_phase:g}%"
 
-    table = design_table(curves, kept, weights)
+    table = design_table(curves, kept, weights, args.es_timing)
     predictions = cross_validate(table, args.folds)
     results = performance(predictions)
     coefficients = coefficient_table(table, args.bootstrap, args.seed)
 
-    output_dir = input_dir / RESULT_FOLDER
+    output_dir = input_dir / f"{RESULT_FOLDER}_{args.es_timing}"
     output_dir.mkdir(parents=True, exist_ok=True)
     results.to_csv(output_dir / "performance.csv", index=False)
     coefficients.to_csv(output_dir / "coefficients.csv", index=False)
@@ -426,8 +468,8 @@ if __name__ == "__main__":
     excluded.to_csv(output_dir / "excluded.csv", index=False)
     checks = diagnostics(table)
     checks.to_csv(output_dir / "diagnostics.csv", index=False)
-    if args.plot_phase in weights.index:
-        plot(predictions, fit_models(table), args.plot_phase, output_dir / "ef_calibration.png")
+    if plot_step in weights.index:
+        plot(predictions, fit_models(table), plot_step, plot_label, output_dir / "ef_calibration.png")
 
     print(
         f"\nCross-validated agreement with the true EF (percentage points):\n{results.round(2).to_string(index=False)}"
