@@ -83,7 +83,9 @@
     distribution from `scan_phases.py`, unrelated to the patient. It compares the paper's formula with refitted
     linear, linear + ES phase and EDV/ESV models by grouped cross-validation and saves `performance.csv`,
     `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
-    `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`.
+    `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`, plus `low_ef.csv` for the low-EF exclusion
+    (sensitivity/specificity of each model and of cutoffs on the proxy EF for a true EF below `--ef-threshold`,
+    default 50).
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 

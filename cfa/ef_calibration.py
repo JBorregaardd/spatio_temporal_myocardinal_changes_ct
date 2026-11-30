@@ -21,7 +21,10 @@
 # Patients whose curve is implausible (ES phase outside 15-60% or ED phase within 20-75%) are excluded; --min-ef excludes low true EF.
 # Needs df/cfa/volume_curves.csv and patient_curves.csv from volume_curves.py. Saves in <PROJECT_ROOT>/df/cfa/ef_calibration_<timing>/:
 # performance.csv, coefficients.csv, predictions.csv (cross-validated, one row per patient and ES phase), excluded.csv,
-# diagnostics.csv and ef_calibration.png (true vs proxy EF and Bland-Altman of the cross-validated predictions).
+# diagnostics.csv, ef_calibration.png (true vs proxy EF and Bland-Altman of the cross-validated predictions) and, for the low-EF
+# exclusion, low_ef.csv: how well each model (predicted EF below --ef-threshold, default 50) and cutoffs on the proxy EF itself find the
+# patients with a true EF below the threshold (sensitivity, specificity, share excluded; the proxy cutoffs at a sensitivity of 80, 90
+# and 95%) with the AUC of the proxy.
 # e.g. uv run cfa/ef_calibration.py
 #      uv run cfa/ef_calibration.py --es-timing percent
 #################################################################################################################################################
@@ -37,6 +40,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from sklearn.metrics import roc_auc_score, roc_curve  # noqa: E402
 from sklearn.model_selection import GroupKFold  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -319,6 +323,52 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
     return pd.DataFrame(rows)
 
 
+def low_ef_table(
+    predictions: pd.DataFrame, threshold: float, sensitivities: tuple[float, ...] = (0.8, 0.9, 0.95)
+) -> pd.DataFrame:
+    """How well the models and cutoffs on the proxy EF find the patients with a true EF below a threshold.
+
+    A row is flagged by a model when its cross-validated prediction is below ``threshold``, and by a proxy cutoff
+    when the proxy EF is at or below the cutoff. All shares are weighted by the row weights.
+
+    Args:
+        predictions: Output of ``cross_validate``.
+        threshold: True EF (percent) below which a patient should be excluded.
+        sensitivities: Target sensitivities for the proxy cutoffs.
+
+    Returns:
+        One row per rule with ``rule``, ``cutoff`` (on the proxy EF; missing for the models), ``sensitivity``,
+        ``specificity``, ``share_excluded``, ``share_low_true`` and ``auc_proxy`` (the AUC of the proxy EF, the same on
+        every row); empty if no or every patient has a true EF below the threshold.
+    """
+    low = (predictions["ef_true"] < threshold).to_numpy()
+    w = predictions["weight"].to_numpy()
+    if low.all() or not low.any():
+        return pd.DataFrame()
+    auc = roc_auc_score(low, -predictions["ef_proxy"], sample_weight=w)
+
+    def row(rule: str, cutoff: float, flagged: np.ndarray) -> dict[str, object]:
+        return {
+            "rule": rule,
+            "cutoff": cutoff,
+            "sensitivity": np.sum(w * (flagged & low)) / np.sum(w * low),
+            "specificity": np.sum(w * (~flagged & ~low)) / np.sum(w * ~low),
+            "share_excluded": np.sum(w * flagged) / np.sum(w),
+            "share_low_true": np.sum(w * low) / np.sum(w),
+            "auc_proxy": auc,
+        }
+
+    rows = [
+        row(f"{model} below {threshold:g}", np.nan, predictions[f"pred_{model}"].to_numpy() < threshold)
+        for model in MODELS
+    ]
+    _, true_positive, cutoffs = roc_curve(low, -predictions["ef_proxy"], sample_weight=w)
+    for target in sensitivities:
+        cutoff = -cutoffs[np.argmax(true_positive >= target)]
+        rows.append(row(f"proxy at sensitivity {target:.0%}", cutoff, predictions["ef_proxy"].to_numpy() <= cutoff))
+    return pd.DataFrame(rows)
+
+
 def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
     """Where the proxy loses information: the agreement of each proxy with its true counterpart, without fitting.
 
@@ -415,6 +465,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--min-ef", type=float, default=None, help="Exclude patients with a lower true EF (default: none)."
     )
+    parser.add_argument(
+        "--ef-threshold", type=float, default=50.0, help="True EF (%%) below which a patient is low EF (default: 50)."
+    )
     parser.add_argument("--folds", type=int, default=10, help="Cross-validation folds.")
     parser.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap resamples for the coefficient CIs.")
     parser.add_argument("--seed", type=int, default=0, help="Random seed of the bootstrap.")
@@ -468,6 +521,8 @@ if __name__ == "__main__":
     excluded.to_csv(output_dir / "excluded.csv", index=False)
     checks = diagnostics(table)
     checks.to_csv(output_dir / "diagnostics.csv", index=False)
+    low_ef = low_ef_table(predictions, args.ef_threshold)
+    low_ef.to_csv(output_dir / "low_ef.csv", index=False)
     if plot_step in weights.index:
         plot(predictions, fit_models(table), plot_step, plot_label, output_dir / "ef_calibration.png")
 
@@ -476,4 +531,10 @@ if __name__ == "__main__":
     )
     print(f"\nCoefficients (all patients, 95% bootstrap CI):\n{coefficients.round(3).to_string(index=False)}")
     print(f"\nProxy vs true, unfitted (proxy - true):\n{checks.round(2).to_string(index=False)}")
+    if low_ef.empty:
+        print(f"\nNo low-EF analysis: no patient or every patient has a true EF below {args.ef_threshold:g}%.")
+    else:
+        print(
+            f"\nFinding true EF below {args.ef_threshold:g}% (cross-validated):\n{low_ef.round(3).to_string(index=False)}"
+        )
     print(f"\nSaved in {output_dir}")

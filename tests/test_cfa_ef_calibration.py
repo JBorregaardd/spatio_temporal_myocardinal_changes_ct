@@ -16,6 +16,7 @@ from ef_calibration import (  # noqa: E402
     diagnostics,
     es_phase_weights,
     fit_models,
+    low_ef_table,
     own_es_offsets,
     performance,
     qc_patients,
@@ -132,3 +133,17 @@ def test_own_timing_shifts_from_each_patients_end_systole() -> None:
     first = table[table["patient_id"] == "p0"].set_index("es_step")
     assert first.loc[0.0, "v_es_ml"] == pytest.approx(patients.loc[0, "esv_ml"])
     assert first.loc[0.0, "ef_proxy"] < first.loc[0.0, "ef_true"]
+
+
+def test_low_ef_table_finds_a_perfect_proxy_cutoff() -> None:
+    predictions = pd.DataFrame(
+        {"ef_true": [40.0, 45.0, 55.0, 60.0], "ef_proxy": [30.0, 32.0, 40.0, 45.0], "weight": 1.0}
+    )
+    for model in MODELS:
+        predictions[f"pred_{model}"] = predictions["ef_true"]
+    table = low_ef_table(predictions, 50).set_index("rule")
+    assert table["auc_proxy"].iloc[0] == pytest.approx(1)
+    assert table.loc["linear below 50", ["sensitivity", "specificity"]].tolist() == [1, 1]
+    cutoff = table.loc["proxy at sensitivity 95%"]
+    assert cutoff["cutoff"] == 32 and cutoff["specificity"] == 1 and cutoff["share_excluded"] == 0.5
+    assert low_ef_table(predictions, 30).empty
