@@ -24,7 +24,7 @@
 # diagnostics.csv, ef_calibration.png (true vs proxy EF and Bland-Altman of the cross-validated predictions) and, for the low-EF
 # exclusion, low_ef.csv: how well each model (predicted EF below --ef-threshold, default 50) and cutoffs on the proxy EF itself find the
 # patients with a true EF below the threshold (sensitivity, specificity, share excluded; the proxy cutoffs at a sensitivity of 80, 90
-# and 95%) with the AUC of the proxy.
+# and 95% and, for a conservative exclusion, at a specificity of 90, 95 and 98%) with the AUC of the proxy.
 # e.g. uv run cfa/ef_calibration.py
 #      uv run cfa/ef_calibration.py --es-timing percent
 #################################################################################################################################################
@@ -324,7 +324,10 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
 
 
 def low_ef_table(
-    predictions: pd.DataFrame, threshold: float, sensitivities: tuple[float, ...] = (0.8, 0.9, 0.95)
+    predictions: pd.DataFrame,
+    threshold: float,
+    sensitivities: tuple[float, ...] = (0.8, 0.9, 0.95),
+    specificities: tuple[float, ...] = (0.9, 0.95, 0.98),
 ) -> pd.DataFrame:
     """How well the models and cutoffs on the proxy EF find the patients with a true EF below a threshold.
 
@@ -334,7 +337,9 @@ def low_ef_table(
     Args:
         predictions: Output of ``cross_validate``.
         threshold: True EF (percent) below which a patient should be excluded.
-        sensitivities: Target sensitivities for the proxy cutoffs.
+        sensitivities: Target sensitivities for the proxy cutoffs (the highest cutoff reaching the target).
+        specificities: Target specificities for conservative proxy cutoffs (the highest cutoff keeping the target);
+            a target no cutoff reaches is left out.
 
     Returns:
         One row per rule with ``rule``, ``cutoff`` (on the proxy EF; missing for the models), ``sensitivity``,
@@ -362,10 +367,15 @@ def low_ef_table(
         row(f"{model} below {threshold:g}", np.nan, predictions[f"pred_{model}"].to_numpy() < threshold)
         for model in MODELS
     ]
-    _, true_positive, cutoffs = roc_curve(low, -predictions["ef_proxy"], sample_weight=w)
+    false_positive, true_positive, cutoffs = roc_curve(low, -predictions["ef_proxy"], sample_weight=w)
+    proxy = predictions["ef_proxy"].to_numpy()
     for target in sensitivities:
         cutoff = -cutoffs[np.argmax(true_positive >= target)]
-        rows.append(row(f"proxy at sensitivity {target:.0%}", cutoff, predictions["ef_proxy"].to_numpy() <= cutoff))
+        rows.append(row(f"proxy at sensitivity {target:.0%}", cutoff, proxy <= cutoff))
+    for target in specificities:
+        cutoff = -cutoffs[np.flatnonzero(false_positive <= 1 - target)[-1]]
+        if np.isfinite(cutoff):
+            rows.append(row(f"proxy at specificity {target:.0%}", cutoff, proxy <= cutoff))
     return pd.DataFrame(rows)
 
 

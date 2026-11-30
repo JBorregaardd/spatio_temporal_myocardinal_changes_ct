@@ -147,3 +147,13 @@ def test_low_ef_table_finds_a_perfect_proxy_cutoff() -> None:
     cutoff = table.loc["proxy at sensitivity 95%"]
     assert cutoff["cutoff"] == 32 and cutoff["specificity"] == 1 and cutoff["share_excluded"] == 0.5
     assert low_ef_table(predictions, 30).empty
+
+
+def test_low_ef_table_specificity_cutoff_is_conservative() -> None:
+    predictions = pd.DataFrame(
+        {"ef_true": [40.0, 45.0, 55.0, 60.0, 65.0], "ef_proxy": [30.0, 41.0, 35.0, 45.0, 50.0], "weight": 1.0}
+    )
+    for model in MODELS:
+        predictions[f"pred_{model}"] = predictions["ef_true"]
+    row = low_ef_table(predictions, 50).set_index("rule").loc["proxy at specificity 98%"]
+    assert row["cutoff"] == 30 and row["specificity"] == 1 and row["sensitivity"] == 0.5
