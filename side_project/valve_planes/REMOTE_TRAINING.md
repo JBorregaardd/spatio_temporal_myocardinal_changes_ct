@@ -216,7 +216,8 @@ uv run side_project/valve_planes/valve.py runs              # all runs with sett
 - Start with the **mitral** valve, then `train aortic`.
 - Settings come from `valve_config.yaml`. To try something for one run, override it on the command line and add a note
   that `runs` shows, e.g. `train mitral --lr 1e-5 --note "lower lr"`. Options: `--lr`, `--epochs`, `--head-dropout`,
-  `--folds`, `--batch-size`, `--encoder vit|cnn`, `--linear-probe`, `--precision`.
+  `--folds`, `--batch-size`, `--encoder vit|cnn`, `--linear-probe`, `--precision`, and the options against
+  overfitting below. `runs` shows the settings of every run in its `settings` column.
 - `bf16` is the GloViTa default and is more stable than `fp16` on the 5090; the local RTX 2070 needs `--precision fp16`.
 - Each epoch is one pass over the training set.
 - **The best checkpoint is chosen by validation balanced accuracy**, separately in each fold. Not AUROC: AUROC ignores
@@ -230,6 +231,48 @@ uv run side_project/valve_planes/valve.py runs              # all runs with sett
   classifier (`head_dropout`, 0.1 by default; `--head-dropout 0` turns it off).
 - The number of epochs and the learning rate are reasonable starting points, not tuned values. Compare settings on
   validation (`runs`), never on the test split.
+
+### Options against overfitting
+
+A 674M-parameter ViT fine-tuned on a few hundred crops drives the training loss to ~0 whatever the settings; what
+matters is whether validation balanced accuracy and AUROC improve. All options default to off in `valve_config.yaml`:
+
+| Option | What it does |
+| --- | --- |
+| `--label-smoothing 0.1` | Targets 0.05/0.95 instead of 0/1, so the model is not pushed to 100% certainty, which suits ambiguous labels at valve transitions. The loss can then not go below ~0.2, so the validation loss is no longer comparable with runs without it. |
+| `--drop-path 0.3` | Stochastic depth of the ViT: blocks are skipped at random during training (default: the checkpoint's value, 0.2 if it has none). |
+| `--weight-decay 0.05` | AdamW weight decay, towards zero (not towards the pretrained weights). |
+| `--undecay-norm` | No weight decay on norms, biases, the layer scales of the blocks and the position embedding. |
+| `--layer-decay 0.75` | Learning rate × 0.75 per ViT block towards the input, so the early, general features change least. |
+| `--freeze-blocks 12` | Freeze the patch embedding and the first 12 ViT blocks. |
+
+`--layer-decay` and `--freeze-blocks` are applied by `train_glovita.py`, because GloViTa's own
+`optimizer.layer_wise_lr_decay` does not work with PRIMUS (it looks for `.blocks`, PRIMUS has `eva.blocks`, and it
+leaves the head out of the optimizer). The training log then prints a `valve optimizer:` line with the number of trained
+parameters, the number of ViT blocks and the learning rate range. The checkpoints keep the usual format, so `test`,
+`review` and `classify` work unchanged. `--drop-path`, `--layer-decay` and `--freeze-blocks` need the ViT encoder.
+
+**Shift augmentation.** GloViTa's nnFoundation augmentation cuts a random 96³ window out of every training crop, but a
+96³ crop leaves only one window, so there is no shift. Export larger crops (`export_crops.py ... --crop-voxels 128
+--overwrite`, with the other options of the last export) to get random shifts of up to ±8 mm during training. Validation,
+test and `classify` take the central 96³, which is exactly the old crop, so inference does not change.
+
+### Where the validation loss comes from
+
+```bash
+uv run side_project/valve_planes/valve.py oof mitral
+```
+
+`oof` (out of fold) lets every fold's best model predict its own validation patients, so each non-test scan is
+predicted by the one model that did not train on it. It prints per phase group the number of scans, errors, mean
+cross-entropy, share of the total loss and balanced accuracy. CGPS scans keep their phase (ED, ES); CFA-2 scans are
+grouped by their offset from the patient's own ED or ES (`CFA ED+5`, `CFA ES-5`, ...), read from
+`df/cfa/patient_curves.csv` (`--curves` for another file). If most of the loss sits in the transition phases, the
+labels there are ambiguous and regularisation can do little; if it is spread over all phases, the model overfits.
+It writes `oof_by_phase.csv` and `oof_predictions.csv` (worst scan first) to
+`results/runs/<valve>/<run folder name>/oof/`. The fold predictions are kept, so a rerun only redoes the table
+(`--force` predicts again). It needs the `splits.json` the run was trained on, and warns if the file is newer than the
+run.
 
 Results land in `~/image_classification/experiments/generic_3d_dataset/<timestamp>_nnfoundationencoder_.../`, with one
 folder per fold (`0/` … `4/`) holding `metrics.json` (per epoch), `final_val_metrics.json` (the best checkpoint on that

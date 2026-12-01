@@ -1,6 +1,8 @@
 """Tests for the GloViTa training CLI in side_project/valve_planes/valve.py (no GloViTa or GPU needed)."""
 import csv
 import json
+import math
+import os
 import sys
 from pathlib import Path
 
@@ -502,3 +504,253 @@ def test_run_result_prefers_the_results_folder_over_the_run_folder(env: tuple[Pa
     assert valve.run_result(paths.results_dir, experiment, "test_metrics.json") == new
     assert valve.summarize_experiment(experiment, paths.results_dir)["test"] == {"F1": 0.9}
     assert paths.classify_results("CFA") == paths.results_dir / "classify" / "CFA"
+
+
+def test_build_train_args_regularisation_options(config: dict) -> None:
+    overrides = {
+        "label_smoothing": 0.1,
+        "drop_path": 0.3,
+        "undecay_norm": True,
+        "layer_decay": 0.75,
+        "freeze_blocks": 6,
+        "weight_decay": 0.02,
+    }
+    args = valve.build_train_args(config, valve.train_settings(config, False, overrides), Path("crops/mitral"))
+    assert args[args.index("--layer_decay") + 1] == "0.75"
+    assert args[args.index("--freeze_blocks") + 1] == "6"
+    assert args[args.index("--task.label_smoothing") + 1] == "0.1"
+    assert args[args.index("--optimizer.weight_decay") + 1] == "0.02"
+    assert "--optimizer.undecay_norm" in args
+    assert args[args.index("--model.encoder.drop_path_rate") + 1] == "0.3"
+    assert args.index("--task.label_smoothing") < args.index("data:generic3d_dataset_config")
+    assert args.index("model.encoder:nnfoundation_encoder_config") < args.index("--model.encoder.drop_path_rate")
+    assert args.index("--model.encoder.drop_path_rate") < args.index("model.head:classification_head_config")
+
+
+def test_build_train_args_defaults_leave_regularisation_options_out(config: dict) -> None:
+    args = valve.build_train_args(config, valve.train_settings(config, False, {}), Path("crops/mitral"))
+    for option in ("--layer_decay", "--freeze_blocks", "--task.label_smoothing", "--model.encoder.drop_path_rate"):
+        assert option not in args
+    assert "--optimizer.undecay_norm" not in args
+
+
+def test_cli_train_refuses_vit_options_with_the_cnn(env: tuple[Path, Path]) -> None:
+    result = CliRunner().invoke(
+        valve.app, ["train", "mitral", "--encoder", "cnn", "--layer-decay", "0.75", "--dry-run"]
+    )
+    assert result.exit_code == 1
+    assert "layer_decay" in result.output
+
+
+def test_regularisation_summary_lists_only_what_is_on() -> None:
+    resolved = {
+        "optimizer": {"weight_decay": 0.05, "undecay_norm": True},
+        "task": {"label_smoothing": 0.0},
+        "model": {"head": {"dropout": 0.1}, "encoder": {"drop_path_rate": None}},
+        "add_log": {"note": "x", "layer_decay": 0.75},
+    }
+    assert valve.regularisation_summary(resolved) == "wd 0.05, undecay norm, head dropout 0.1, layer decay 0.75"
+
+
+def test_split_wrapper_options_removes_all_wrapper_options() -> None:
+    from train_glovita import split_wrapper_options
+
+    options, rest = split_wrapper_options(
+        ["--mirror_axes", "0", "1", "--layer_decay", "0.75", "--freeze_blocks", "4", "--task.metrics", "f1"]
+    )
+    assert (options.mirror_axes, options.layer_decay, options.freeze_blocks) == ([0, 1], 0.75, 4)
+    assert rest == ["--task.metrics", "f1"]
+    options, rest = split_wrapper_options(["data:x"])
+    assert (options.layer_decay, options.freeze_blocks, rest) == (None, 0, ["data:x"])
+
+
+@pytest.mark.parametrize(
+    ("name", "depth"),
+    [
+        ("encoder.model.down_projection.proj.weight", 0),
+        ("encoder.model.eva.pos_embed", 0),
+        ("encoder.model.eva.blocks.0.attn.qkv.weight", 1),
+        ("encoder.model.eva.blocks.11.mlp.fc2.weight", 12),
+        ("encoder.model.eva.norm.weight", 13),
+        ("cls_head.fc.fc.weight", 13),
+    ],
+)
+def test_parameter_depth_of_primus_names(name: str, depth: int) -> None:
+    from train_glovita import parameter_depth
+
+    assert parameter_depth(name, n_blocks=12) == depth
+
+
+def tiny_primus_model():
+    """Return a stand-in for GloViTa's ComposedModel with a 4-block PRIMUS encoder."""
+    torch = pytest.importorskip("torch")
+    nn = torch.nn
+
+    class Eva(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.pos_embed = nn.Parameter(torch.zeros(1, 3, 2))
+            self.blocks = nn.ModuleList(nn.Linear(2, 2) for _ in range(4))
+            self.norm = nn.LayerNorm(2)
+
+    class Primus(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.down_projection = nn.Linear(2, 2)
+            self.eva = Eva()
+
+    class Encoder(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.model = Primus()
+
+    class Composed(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.encoder = Encoder()
+            self.model = self.encoder.model
+            self.cls_head = nn.Linear(2, 2)
+
+    return Composed()
+
+
+def test_parameter_groups_layer_decay_freeze_and_undecay() -> None:
+    from train_glovita import parameter_groups
+
+    model = tiny_primus_model()
+    groups = parameter_groups(model, lr=1.0, weight_decay=0.1, layer_decay=0.5, freeze_blocks=2, undecay=True)
+    assert not model.encoder.model.down_projection.weight.requires_grad
+    assert not model.encoder.model.eva.pos_embed.requires_grad
+    assert not model.encoder.model.eva.blocks[1].weight.requires_grad
+    assert model.encoder.model.eva.blocks[2].weight.requires_grad
+
+    def group_of(param):
+        return next(group for group in groups if any(p is param for p in group["params"]))
+
+    head = group_of(model.cls_head.weight)
+    assert (head["lr"], head["weight_decay"]) == (1.0, 0.1)
+    assert group_of(model.cls_head.bias)["weight_decay"] == 0.0
+    assert group_of(model.encoder.model.eva.norm.weight)["lr"] == 1.0
+    assert group_of(model.encoder.model.eva.blocks[3].weight)["lr"] == 0.5
+    assert group_of(model.encoder.model.eva.blocks[2].weight)["lr"] == 0.25
+    n_grouped = sum(len(group["params"]) for group in groups)
+    assert n_grouped == sum(param.requires_grad for param in model.parameters())
+
+
+def test_parameter_groups_undecay_only_keeps_one_learning_rate() -> None:
+    from train_glovita import parameter_groups
+
+    model = tiny_primus_model()
+    groups = parameter_groups(model, lr=0.1, weight_decay=0.05, layer_decay=None, freeze_blocks=0, undecay=True)
+    assert {group["lr"] for group in groups} == {0.1}
+    assert {group["weight_decay"] for group in groups} == {0.0, 0.05}
+    assert all(param.requires_grad for param in model.parameters())
+
+
+def test_parameter_groups_refuses_freezing_every_block() -> None:
+    from train_glovita import parameter_groups
+
+    with pytest.raises(ValueError, match="below the number"):
+        parameter_groups(
+            tiny_primus_model(), lr=1.0, weight_decay=0.0, layer_decay=None, freeze_blocks=4, undecay=False
+        )
+
+
+def test_layer_decay_on_a_cnn_raises() -> None:
+    torch = pytest.importorskip("torch")
+    from train_glovita import parameter_groups
+
+    with pytest.raises(ValueError, match="ViT"):
+        parameter_groups(
+            torch.nn.Linear(2, 2), lr=1.0, weight_decay=0.0, layer_decay=0.75, freeze_blocks=0, undecay=False
+        )
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected"),
+    [("ED", "ED"), ("CFA_75", "CFA ES"), ("CFA_05", "CFA ED+10"), ("CFA_85", "CFA ED-10"), ("CFA_70", "CFA ES-5")],
+)
+def test_phase_group_names_cfa_phases_by_offset(phase: str, expected: str) -> None:
+    assert valve.phase_group(phase, "P1", {"P1": (95.0, 75.0)}) == expected
+
+
+def test_phase_group_keeps_the_phase_without_a_curve() -> None:
+    assert valve.phase_group("CFA_35", "P9", {}) == "CFA_35"
+
+
+def test_phase_group_order() -> None:
+    groups = ["CFA ES+5", "CFA ED-10", "ES", "CFA ES-5", "CFA ED", "ED", "CFA ED+5"]
+    assert sorted(groups, key=valve.phase_group_order) == [
+        "ED", "ES", "CFA ED-10", "CFA ED", "CFA ED+5", "CFA ES-5", "CFA ES+5"
+    ]  # fmt: skip
+
+
+def test_summarize_by_group_worked_example() -> None:
+    fold_rows = {
+        "0": [
+            {"case_id": "S1", "label": 0, "pred": 0, "p_open": 0.1},
+            {"case_id": "S2", "label": 1, "pred": 0, "p_open": 0.2},
+        ],
+        "1": [{"case_id": "S3", "label": 1, "pred": 1, "p_open": 0.8}],
+    }
+    key = {
+        "S1": {"patient_id": "P1", "phase": "ED"},
+        "S2": {"patient_id": "C1", "phase": "CFA_05"},
+        "S3": {"patient_id": "C1", "phase": "CFA_00"},
+    }
+    rows = valve.out_of_fold_rows(fold_rows, key, {"C1": (0.0, 35.0)})
+    summaries = {summary["group"]: summary for summary in valve.summarize_by_group(rows)}
+    assert list(summaries) == ["ED", "CFA ED", "CFA ED+5", "all"]
+    assert summaries["CFA ED+5"]["errors"] == 1
+    assert summaries["CFA ED+5"]["mean_loss"] == pytest.approx(-math.log(0.2))
+    total = -math.log(0.9) - math.log(0.2) - math.log(0.8)
+    assert summaries["CFA ED+5"]["loss_share"] == pytest.approx(-math.log(0.2) / total)
+    assert summaries["all"]["balanced_accuracy"] == pytest.approx(0.75)
+    assert summaries["all"]["n"] == 3
+
+
+def test_read_cardiac_cycle_skips_missing_phases(tmp_path: Path) -> None:
+    path = tmp_path / "patient_curves.csv"
+    path.write_text("patient_id,ed_phase_pct,es_phase_pct\nA,95,35\nB,,\n")
+    assert valve.read_cardiac_cycle(path) == {"A": (95.0, 35.0)}
+    assert valve.read_cardiac_cycle(tmp_path / "missing.csv") == {}
+
+
+def test_infer_command_for_one_fold(tmp_path: Path) -> None:
+    paths = valve.Paths(data_dir=tmp_path, glovita_dir=tmp_path, planes_dir=tmp_path)
+    command = valve.infer_command(paths, tmp_path / "run", tmp_path / "p.pt", tmp_path / "data", 4, fold="2")
+    assert command[command.index("--fold") + 1] == "2"
+    assert command.index("--fold") < command.index("data:generic3d_dataset_config")
+
+
+def test_cli_oof_refuses_a_run_without_folds(env: tuple[Path, Path]) -> None:
+    data_dir, glovita_dir = env
+    make_run(glovita_dir / "experiments", RUN_NAME, str(data_dir / "crops" / "mitral"), [0.9], done=True)
+    result = CliRunner().invoke(valve.app, ["oof", "mitral"])
+    assert result.exit_code == 1
+    assert "no cross-validation folds" in " ".join(result.output.split())
+
+
+def test_cli_oof_summarises_existing_fold_predictions(env: tuple[Path, Path]) -> None:
+    data_dir, glovita_dir = env
+    experiments = glovita_dir / "experiments"
+    for fold in ("0", "1"):
+        make_run(experiments, RUN_NAME, str(data_dir / "crops" / "mitral"), [0.9], done=True, fold=fold, cv_folds=2)
+    crops = data_dir / "crops" / "mitral"
+    crops.mkdir(parents=True)
+    (crops / "labels.json").write_text(json.dumps({"S1": 0, "S2": 1, "S3": 1}))
+    (crops / "splits.json").write_text(json.dumps([{"val": ["S1", "S2"]}, {"val": ["S3"]}]))
+    out_dir = Path(os.environ["VALVE_RESULTS_DIR"]) / "runs" / "mitral" / RUN_NAME / "oof"
+    out_dir.mkdir(parents=True)
+    write_predictions(out_dir / "fold0_predictions.csv", [("S1", 0, 0, 0.1), ("S2", 1, 0, 0.2)])
+    write_predictions(out_dir / "fold1_predictions.csv", [("S3", 1, 1, 0.8)])
+    with open(data_dir / "blinded_key.csv", "w", newline="") as file:
+        csv.writer(file).writerows([("scan_id", "patient_id", "phase"), ("S1", "P1", "ED"), ("S2", "P1", "ES")])
+
+    result = CliRunner().invoke(valve.app, ["oof", "mitral", "--curves", str(data_dir / "none.csv")])
+    assert result.exit_code == 0, result.output
+    assert (out_dir / "oof_by_phase.csv").exists()
+    with open(out_dir / "oof_predictions.csv", newline="") as file:
+        first = next(csv.DictReader(file))
+    assert first["case_id"] == "S2" and first["fold"] == "0"
+    assert "all" in result.output
