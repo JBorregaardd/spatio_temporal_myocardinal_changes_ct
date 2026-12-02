@@ -76,10 +76,14 @@
     up to `--max-distance-mm` to the nearest crossing of the CGPS10 endocardium facing the same way) and saves each subject's
     difference mesh and the registration QC in `output/CGPS1_CGPS10_mesh_delta_0mm/` (needs the links table and both
     datasets' `output/<dataset>_0mm/<id>/` pipeline folders); `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
-    projects the raw difference meshes into the CGPS1 bullseye and plots them (`--keep-nifti` keeps the projection's
-    NIfTI images); `uv run repeated_measures/bullseye/bullseye_smooth_delta.py --fwhm-mm 0 5 10 15` smooths the
-    thickness on the mesh with a Gaussian (heat kernel along the wall) and plots one figure per FWHM plus a side-by-side
-    comparison. Without registration, `uv run repeated_measures/bullseye/bullseye_quarter_distribution.py --n 20` projects
+    projects the raw relative change of the difference meshes, 100 * (CGPS10 - CGPS1) / CGPS1 in %, into the CGPS1
+    bullseye and plots it (vertices thinner than `MIN_THICKNESS_MM` at either examination have no value;
+    `--keep-nifti` keeps the projection's NIfTI images); `uv run repeated_measures/bullseye/bullseye_smooth_delta.py
+    --fwhm-mm 0 5 10 15` smooths the thickness on the mesh with a Gaussian (heat kernel along the wall), takes the
+    relative change of the smoothed thicknesses and plots one figure per FWHM plus a side-by-side comparison. How many
+    vertices each candidate `MIN_THICKNESS_MM` leaves out per AHA segment, and how the relative change spreads on thin
+    walls, is checked with `uv run repeated_measures/bullseye/check_min_thickness.py --workers 8` (after
+    `mesh_delta.py`; summary and figure `min_thickness_check` in `reports/figures/repeated_measures/bullseye`). Without registration, `uv run repeated_measures/bullseye/bullseye_quarter_distribution.py --n 20` projects
     each scan's thickness into its own bullseye, splits every AHA segment into four quarters (radius half x angle half)
     and plots per subject the change of the percentiles P10-P90 and the Wasserstein distance per quarter (64 cells;
     table in `output/CGPS1_CGPS10_quarters_0mm/quarter_distribution.csv`). The bias between the mesh and segment
@@ -88,7 +92,8 @@
     `uv run repeated_measures/bullseye/diagnose_segment_bias.py --workers 8` (after `compare_segment_methods.py`,
     `bullseye_quarter_distribution.py --all` and, optionally, `match_distance.py`). The group maps (mean and median per
     cell over the subjects of women and men with and without HT; cells with data in less than `--coverage` of a group
-    are grey) of the smoothed mesh change and of a quarter percentile change are made with
+    are grey) of the smoothed mesh change (mean of the subjects' % changes) and of a quarter percentile change (mm) are
+    made with
     `uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8`
     (after `bullseye_smooth_delta.py --all --fwhm-mm 10` and `bullseye_quarter_distribution.py --all`; needs
     `CGPS1_HT.csv` and the patient summaries). How far the CGPS1 vertices had to reach along their line to the CGPS10

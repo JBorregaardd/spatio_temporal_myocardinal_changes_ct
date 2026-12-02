@@ -1,12 +1,13 @@
 #################################################################################################################################################
-# This script makes the group maps of the change in LV wall thickness (CGPS10 - CGPS1, in mm) from baseline to 10-year follow-up: the
-# mean and the median over the subjects of each group, for women and men with and without HT (the HT class of the CGPS1 scan), as
-# bullseye plots. No smoothing is added; each subject's map is already smoothed on the mesh.
-# Two figures with the same layout (top row mean, bottom row median, one column per group) and one shared colour scale:
-#   1. the mesh method: each subject's bullseye after Gaussian smoothing on the mesh (bullseye_smooth_delta.py, --fwhm-mm, default
-#      10 mm) is put on one common polar grid (the normalised bullseye coordinates, so a cell is the same position in every subject)
-#      and the mean and median are taken per cell over the subjects with data there,
-#   2. the quarter method: the change of a percentile (--percentile, default P50) per quarter of every AHA segment
+# This script makes the group maps of the change in LV wall thickness from baseline to 10-year follow-up: the mean and the median over
+# the subjects of each group, for women and men with and without HT (the HT class of the CGPS1 scan), as bullseye plots. No smoothing
+# is added; each subject's map is already smoothed on the mesh.
+# Two figures with the same layout (top row mean, bottom row median, one column per group), each on its own colour scale:
+#   1. the mesh method, in %: each subject's relative change, 100 * (CGPS10 - CGPS1) / CGPS1, after Gaussian smoothing on the mesh
+#      (bullseye_smooth_delta.py, --fwhm-mm, default 10 mm) is put on one common polar grid (the normalised bullseye coordinates, so
+#      a cell is the same position in every subject) and the mean and median are taken per cell over the subjects with data there,
+#      so the group map is the mean of the individual percentage changes,
+#   2. the quarter method, in mm: the change of a percentile (--percentile, default P50) per quarter of every AHA segment
 #      (bullseye_quarter_distribution.py, no registration), mean and median per quarter over the subjects.
 # A cell or quarter with data in less than --coverage (default 50%) of the group's subjects is grey. The mesh method underestimates
 # thickening in the basal septum (diagnose_segment_bias.py), so trust the quarter method where the two differ there.
@@ -133,7 +134,7 @@ def group_figure(maps: dict[str, dict[str, np.ndarray]], counts: dict[str, int],
         maps: Group title to its ``summarise_stack`` result.
         counts: Group title to its number of subjects.
         draw: Draws one map: ``draw(ax, values, norm, title)``.
-        vmax: Largest absolute change in mm of the shared colour scale.
+        vmax: Largest absolute value of the colour scale.
         label: Colour bar label.
 
     Returns:
@@ -158,13 +159,22 @@ def group_figure(maps: dict[str, dict[str, np.ndarray]], counts: dict[str, int],
     return fig
 
 
+def group_limit(maps: dict[str, dict[str, np.ndarray]]) -> float:
+    """99th percentile of the absolute mean and median values of all groups' maps."""
+    values = [summary[statistic].ravel() for summary in maps.values() for statistic in STATISTICS]
+    return float(np.nanpercentile(np.abs(np.concatenate(values)), 99))
+
+
 def parse_args() -> argparse.Namespace:
     """Command line arguments."""
     parser = argparse.ArgumentParser(description="Group mean and median bullseyes of the wall thickness change.")
     parser.add_argument("--fwhm-mm", type=float, default=FWHM_MM, help="Smoothing of the mesh maps (0 = none).")
     parser.add_argument("--coverage", type=float, default=COVERAGE, help="Smallest share of a group with data.")
     parser.add_argument("--percentile", type=int, default=PERCENTILE, choices=PERCENTILES, help="Quarter percentile.")
-    parser.add_argument("--vmax", type=float, help="Colour scale limit in mm (default: 99th percentile of |value|).")
+    parser.add_argument("--vmax", type=float, help="Mesh map colour limit in %% (default: 99th percentile of |value|).")
+    parser.add_argument(
+        "--quarter-vmax", type=float, help="Quarter map colour limit in mm (default: 99th percentile of |value|)."
+    )
     parser.add_argument("--workers", type=int, default=1, help="Number of subjects read in parallel.")
     return parser.parse_args()
 
@@ -219,14 +229,9 @@ if __name__ == "__main__":
         )
         print(f"{title}: {len(group)} subjects, {len(stack)} with a mesh map, {len(quarters)} with quarters.")
 
-    shown = [
-        summary[statistic]
-        for maps in (mesh_maps, quarter_maps)
-        for summary in maps.values()
-        for statistic in STATISTICS
-    ]
-    vmax = args.vmax or float(np.nanpercentile(np.abs(np.concatenate([values.ravel() for values in shown])), 99))
-    print(f"Colour scale: -{vmax:.2f} to {vmax:.2f} mm")
+    vmax = args.vmax or group_limit(mesh_maps)
+    quarter_vmax = args.quarter_vmax or group_limit(quarter_maps)
+    print(f"Colour scales: mesh -{vmax:.1f} to {vmax:.1f} %, quarter -{quarter_vmax:.2f} to {quarter_vmax:.2f} mm")
 
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
@@ -234,19 +239,19 @@ if __name__ == "__main__":
     radius_edges = np.linspace(0, 1, GROUP_RADII + 1)
     smoothing = "no smoothing" if args.fwhm_mm == 0 else f"Gaussian FWHM {args.fwhm_mm:g} mm on the mesh"
     figures = {
-        f"{FIGURE_NAME}_mesh_fwhm{args.fwhm_mm:g}mm": group_figure(
+        f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm": group_figure(
             mesh_maps,
             mesh_counts,
             lambda ax, values, norm, title: draw_image(ax, theta_edges, radius_edges, values, norm, title),
             vmax,
-            f"Change in wall thickness (mm), CGPS10 − CGPS1, mesh method ({smoothing}; grey = data in < "
-            f"{100 * args.coverage:g}% of the group)",
+            f"Change in wall thickness (%), (CGPS10 − CGPS1) / CGPS1, mean/median of the subjects' changes, mesh "
+            f"method ({smoothing}; grey = data in < {100 * args.coverage:g}% of the group)",
         ),
         f"{FIGURE_NAME}_quarter_P{args.percentile}": group_figure(
             quarter_maps,
             quarter_counts,
             lambda ax, values, norm, title: draw_quarters(ax, values, norm, CMAP, title),
-            vmax,
+            quarter_vmax,
             f"Change of P{args.percentile} of the wall thickness per segment quarter (mm), CGPS10 − CGPS1, no "
             f"registration (grey = data in < {100 * args.coverage:g}% of the group)",
         ),
@@ -257,7 +262,7 @@ if __name__ == "__main__":
         print(f"Figure saved to: {figure_folder / figure_stem}.png")
 
     np.savez_compressed(
-        figure_folder / f"{FIGURE_NAME}_mesh_fwhm{args.fwhm_mm:g}mm.npz",
+        figure_folder / f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm.npz",
         theta_edges=theta_edges,
         radius_edges=radius_edges,
         **{f"{title}|{key}": values for title, summary in mesh_maps.items() for key, values in summary.items()},

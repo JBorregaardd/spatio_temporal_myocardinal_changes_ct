@@ -1,15 +1,16 @@
 #################################################################################################################################################
-# This script smooths the per-subject change in LV wall thickness (CGPS10 - CGPS1, in mm) on the mesh with a Gaussian kernel and shows it
+# This script smooths the per-subject change in LV wall thickness (relative, in %) on the mesh with a Gaussian kernel and shows it
 # as bullseye plots, one figure per kernel width, so the effect of the smoothing can be compared with the raw maps. It is the third of
 # three steps: mesh_delta.py, bullseye_mesh_delta.py and bullseye_smooth_delta.py (this).
 # The smoothing follows the wall: heat diffusion on each subject's CGPS1 endocardial mesh (cotangent Laplacian, lumped vertex areas,
 # implicit steps) for a time sigma^2 / 2, which is a Gaussian with standard deviation sigma in mm along the surface, so values do not
 # leak across the cavity. The CGPS1 and the moved CGPS10 thickness are smoothed with the same kernel over the vertices that have both,
 # as normalised convolution (smoothed value * mask / smoothed mask), so unmatched vertices get no weight but small gaps are filled by
-# their neighbours; vertices where less than half of the kernel has data stay empty. The change is the difference of the smoothed
-# thicknesses. --fwhm-mm sets the kernel widths (full width at half maximum, FWHM = 2.355 sigma); 0 is the raw change.
-# Each subject's bullseye points are saved as polar_smooth_fwhm<F>mm.npz next to its delta_mesh.vtk (remade when the difference mesh
-# is newer; FWHM 0 is the polar_delta.npz of bullseye_mesh_delta.py). One figure per FWHM of the --n random subjects (the same as in
+# their neighbours; vertices where less than half of the kernel has data stay empty. Vertices thinner than MIN_THICKNESS_MM (of
+# bullseye_mesh_delta.py) at either examination count as no data. The change is the relative change of the smoothed thicknesses,
+# 100 * (CGPS10 - CGPS1) / CGPS1 in %. --fwhm-mm sets the kernel widths (full width at half maximum, FWHM = 2.355 sigma); 0 is the
+# raw change. Each subject's bullseye points are saved as polar_smooth_fwhm<F>mm_pct_min<M>mm.npz next to its delta_mesh.vtk (remade
+# when the difference mesh is newer; FWHM 0 is the polar_delta_pct_min<M>mm.npz of bullseye_mesh_delta.py). One figure per FWHM of the --n random subjects (the same as in
 # the other two scripts for the same --n and --seed), all on one colour scale, and a figure comparing the FWHMs side by side for the
 # first --compare of them, are saved in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye. With --all every subject is smoothed.
 # It needs the difference meshes in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/, so run mesh_delta.py first.
@@ -40,6 +41,7 @@ from bullseye_mesh_delta import (  # noqa: E402
     CMAP,
     COLOURBAR_LABEL,
     FIGURE_FOLDER,
+    MIN_THICKNESS_MM,
     POLAR_NAME,
     bullseye_grid,
     cached_polar,
@@ -47,6 +49,8 @@ from bullseye_mesh_delta import (  # noqa: E402
     draw_polar,
     figure_name,
     load_polar,
+    percent_change,
+    percent_mesh,
 )
 from mesh_delta import (  # noqa: E402
     add_subject_arguments,
@@ -158,7 +162,7 @@ class HeatSmoother:
 
 
 def smoothed_delta_mesh(mesh: vtk.vtkPolyData, fwhm: float) -> vtk.vtkPolyData:
-    """Difference mesh with the thicknesses smoothed over the matched vertices and their difference as active scalars.
+    """Difference mesh with the thicknesses smoothed over the usable vertices and their relative change as scalars.
 
     Args:
         mesh: Difference mesh from mesh_delta.py with ``thickness_CGPS1`` and ``thickness_CGPS10``.
@@ -166,25 +170,26 @@ def smoothed_delta_mesh(mesh: vtk.vtkPolyData, fwhm: float) -> vtk.vtkPolyData:
 
     Returns:
         The mesh with ``thickness_CGPS1_smooth``, ``thickness_CGPS10_smooth`` and the active scalars
-        ``delta_mm_smooth`` (NaN where too little of the kernel has data).
+        ``delta_pct_smooth`` (``percent_change`` of the smoothed thicknesses; NaN where too little of the kernel has
+        data).
     """
     cgps1 = point_array(mesh, "thickness_CGPS1")
     cgps10 = point_array(mesh, "thickness_CGPS10")
-    mask = np.isfinite(cgps1) & np.isfinite(cgps10)
+    mask = np.isfinite(percent_change(cgps1, cgps10))
     smoother = HeatSmoother(mesh_points(mesh), triangles(mesh), fwhm / FWHM_PER_SIGMA)
     smooth1 = smoother.smooth_masked(cgps1, mask)
     smooth10 = smoother.smooth_masked(cgps10, mask)
     arrays = {
         "thickness_CGPS1_smooth": smooth1,
         "thickness_CGPS10_smooth": smooth10,
-        "delta_mm_smooth": smooth10 - smooth1,
+        "delta_pct_smooth": percent_change(smooth1, smooth10),
     }
-    return with_arrays(mesh, arrays, "delta_mm_smooth")
+    return with_arrays(mesh, arrays, "delta_pct_smooth")
 
 
 def polar_name(fwhm: float) -> str:
     """Name of the saved bullseye points for a kernel width; FWHM 0 is the raw change of bullseye_mesh_delta.py."""
-    return POLAR_NAME if fwhm == 0 else f"polar_smooth_fwhm{fwhm:g}mm"
+    return POLAR_NAME if fwhm == 0 else f"polar_smooth_fwhm{fwhm:g}mm_pct_min{MIN_THICKNESS_MM:g}mm"
 
 
 def smooth_task(
@@ -199,7 +204,7 @@ def smooth_task(
     """Smooth one subject's difference mesh with every kernel width and project it into the bullseye."""
     work_dir = run_folder / f"{cgps1}_{cgps10}"
     for fwhm in fwhms:
-        make_mesh = None if fwhm == 0 else partial(smoothed_delta_mesh, fwhm=fwhm)
+        make_mesh = percent_mesh if fwhm == 0 else partial(smoothed_delta_mesh, fwhm=fwhm)
         cached_polar(work_dir, folders["CGPS1"] / cgps1, polar_name(fwhm), make_mesh, keep_nifti, overwrite)
     return {"CGPS1": cgps1, "CGPS10": cgps10}
 
@@ -217,7 +222,7 @@ def comparison_figure(
     Args:
         polar: FWHM to subject label to its bullseye points.
         subjects: Subject labels, one row each.
-        vmax: Largest absolute change in mm of the colour scale.
+        vmax: Largest absolute change in % of the colour scale.
 
     Returns:
         The figure.
@@ -249,7 +254,7 @@ def parse_args() -> argparse.Namespace:
     add_subject_arguments(parser)
     parser.add_argument("--fwhm-mm", type=float, nargs="+", default=FWHM_MM, help="Kernel widths; 0 is no smoothing.")
     parser.add_argument("--compare", type=int, default=N_COMPARE, help="Subjects in the side-by-side figure.")
-    parser.add_argument("--vmax", type=float, help="Colour scale limit in mm (default: 98th percentile of |change|).")
+    parser.add_argument("--vmax", type=float, help="Colour scale limit in %% (default: 98th percentile of |change|).")
     parser.add_argument("--keep-nifti", action="store_true", help="Keep the projection's NIfTI images, e.g. for 3D.")
     parser.add_argument("--overwrite", action="store_true", help="Smooth and project again even if saved.")
     return parser.parse_args()
@@ -283,16 +288,16 @@ if __name__ == "__main__":
     vmax = colour_limit(
         {f"{fwhm}/{label}": points for fwhm in fwhms for label, points in polar[fwhm].items()}, args.vmax
     )
-    print(f"Colour scale: -{vmax:.1f} to {vmax:.1f} mm")
+    print(f"Colour scale: -{vmax:.1f} to {vmax:.1f} %")
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
     for fwhm in fwhms:
-        path = figure_folder / f"bullseye_smooth_delta_fwhm{fwhm:g}mm_{figure_name(args)}.png"
+        path = figure_folder / f"bullseye_smooth_delta_pct_fwhm{fwhm:g}mm_{figure_name(args)}.png"
         figure = bullseye_grid(polar[fwhm], vmax, f"{COLOURBAR_LABEL}; {fwhm_title(fwhm)}")
         figure.savefig(path, dpi=200, bbox_inches="tight")
         plt.close(figure)
         print(f"Figure saved to: {path}")
-    path = figure_folder / f"bullseye_smooth_delta_comparison_{figure_name(args)}.png"
+    path = figure_folder / f"bullseye_smooth_delta_pct_comparison_{figure_name(args)}.png"
     figure = comparison_figure(polar, list(polar[fwhms[0]])[: args.compare], vmax)
     figure.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(figure)

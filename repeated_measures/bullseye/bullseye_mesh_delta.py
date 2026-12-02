@@ -1,13 +1,16 @@
 #################################################################################################################################################
-# This script shows the per-subject change in LV wall thickness (CGPS10 - CGPS1, in mm) computed on the mesh by mesh_delta.py as bullseye
-# plots, without smoothing and without grouping, so the raw difference maps can be inspected.
-# Each subject's delta_mesh.vtk is projected into the bullseye of the CGPS1 scan with the same code as the per-scan bullseye of the
-# pipeline, and the bullseye points are saved as polar_delta.npz next to it (remade when the difference mesh is newer). The NIfTI images
-# of the projection are made in a temporary folder and deleted, unless --keep-nifti (then in projection_polar_delta/).
+# This script shows the per-subject relative change in LV wall thickness, 100 * (CGPS10 - CGPS1) / CGPS1 in %, computed per vertex on
+# the mesh by mesh_delta.py, as bullseye plots, without smoothing and without grouping, so the raw difference maps can be inspected.
+# The relative change keeps thick walls from outweighing thin ones; a vertex thinner than MIN_THICKNESS_MM at either examination (e.g.
+# a failed thickness ray, which the pipeline sets to 0) has no value, as dividing by it would blow up. Check the limit with
+# check_min_thickness.py. Each subject's delta_mesh.vtk is projected into the bullseye of the CGPS1 scan with the same code as the
+# per-scan bullseye of the pipeline, and the bullseye points are saved as polar_delta_pct_min<M>mm.npz next to it (remade when the
+# difference mesh is newer). The NIfTI images of the projection are made in a temporary folder and deleted, unless --keep-nifti (then
+# in projection_<name>/).
 # The figure of the --n random subjects (the same as in mesh_delta.py for the same --n and --seed), with grey for no data and the apex
 # left out, is saved in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye. With --all every subject is projected.
 # It needs the difference meshes in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/, so run mesh_delta.py first.
-# e.g. uv run repeated_measures/bullseye/bullseye_mesh_delta.py --n 20 --seed 0
+# e.g. uv run repeated_measures/bullseye/bullseye_mesh_delta.py --n 20 --seed 0 --workers 8
 #################################################################################################################################################
 
 import argparse
@@ -36,8 +39,10 @@ from mesh_delta import (  # noqa: E402
     TRANSFORM_FILE,
     add_subject_arguments,
     pair_list,
+    point_array,
     run_subjects,
     setup_subjects,
+    with_arrays,
     write_binary_mesh,
 )
 from spaghetti_plot import OUTPUT_FOLDER  # noqa: E402
@@ -46,7 +51,8 @@ from utils import bullseye, utils  # noqa: E402
 LV17_FOLDER = os.path.join("segmentations", "lv17")
 INNER_MASK = os.path.join("segmentations", "inner.nii.gz")
 LABEL_FILE = "lv_label.nii.gz"
-POLAR_NAME = "polar_delta"
+MIN_THICKNESS_MM = 1.0
+POLAR_NAME = f"polar_delta_pct_min{MIN_THICKNESS_MM:g}mm"
 BULLSEYE_GRID = 750
 BULLSEYE_NEIGHBOURS = 5
 RADII = np.linspace(0.2, 1, 4)
@@ -56,7 +62,29 @@ MISSING_COLOUR = "#bdbdbd"
 IMAGE_ANGLES = 720
 IMAGE_RADII = 375
 FIGURE_FOLDER = os.path.join(OUTPUT_FOLDER, "bullseye")
-COLOURBAR_LABEL = "Change in wall thickness (mm), CGPS10 − CGPS1, per subject (grey = no data, apex left out)"
+COLOURBAR_LABEL = "Change in wall thickness (%), (CGPS10 − CGPS1) / CGPS1, per subject (grey = no data, apex left out)"
+
+
+def percent_change(cgps1: np.ndarray, cgps10: np.ndarray, min_thickness: float = MIN_THICKNESS_MM) -> np.ndarray:
+    """Relative change in wall thickness in %, 100 * (CGPS10 - CGPS1) / CGPS1, per vertex.
+
+    Args:
+        cgps1: (N,) thickness in mm at CGPS1.
+        cgps10: (N,) thickness in mm at CGPS10, NaN where unmatched.
+        min_thickness: Vertices thinner than this at either examination get no value.
+
+    Returns:
+        (N,) change in %, NaN where a thickness is missing or below ``min_thickness``.
+    """
+    valid = np.isfinite(cgps1) & np.isfinite(cgps10)
+    valid[valid] = (cgps1[valid] >= min_thickness) & (cgps10[valid] >= min_thickness)
+    return np.where(valid, 100 * (cgps10 - cgps1) / np.where(valid, cgps1, 1.0), np.nan)
+
+
+def percent_mesh(mesh: vtk.vtkPolyData) -> vtk.vtkPolyData:
+    """Difference mesh with the relative change (``percent_change``) as the active scalars ``delta_pct``."""
+    change = percent_change(point_array(mesh, "thickness_CGPS1"), point_array(mesh, "thickness_CGPS10"))
+    return with_arrays(mesh, {"delta_pct": change}, "delta_pct")
 
 
 def _project(fixed_dir: Path, mesh: vtk.vtkPolyData, projection_dir: Path, fill: bool) -> dict[str, np.ndarray]:
@@ -167,9 +195,9 @@ def cached_polar(
 def polar_task(
     cgps1: str, cgps10: str, folders: dict[str, Path], run_folder: Path, keep_nifti: bool, overwrite: bool
 ) -> dict:
-    """Project one subject's raw difference mesh into the bullseye."""
+    """Project one subject's raw relative change into the bullseye."""
     work_dir = run_folder / f"{cgps1}_{cgps10}"
-    cached_polar(work_dir, folders["CGPS1"] / cgps1, POLAR_NAME, None, keep_nifti, overwrite)
+    cached_polar(work_dir, folders["CGPS1"] / cgps1, POLAR_NAME, percent_mesh, keep_nifti, overwrite)
     remove_intermediates(work_dir)
     return {"CGPS1": cgps1, "CGPS10": cgps10}
 
@@ -311,7 +339,7 @@ def parse_args() -> argparse.Namespace:
     """Command line arguments."""
     parser = argparse.ArgumentParser(description="Bullseyes of the per-subject CGPS10 - CGPS1 difference meshes.")
     add_subject_arguments(parser)
-    parser.add_argument("--vmax", type=float, help="Colour scale limit in mm (default: 98th percentile of |change|).")
+    parser.add_argument("--vmax", type=float, help="Colour scale limit in %% (default: 98th percentile of |change|).")
     parser.add_argument("--keep-nifti", action="store_true", help="Keep the projection's NIfTI images, e.g. for 3D.")
     parser.add_argument("--overwrite", action="store_true", help="Project again even if the bullseye is saved.")
     return parser.parse_args()
@@ -336,10 +364,10 @@ if __name__ == "__main__":
         raise SystemExit("None of the chosen subjects could be projected.")
 
     vmax = colour_limit(polar, args.vmax)
-    print(f"Colour scale: -{vmax:.1f} to {vmax:.1f} mm")
+    print(f"Colour scale: -{vmax:.1f} to {vmax:.1f} %")
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    figure_path = figure_folder / f"bullseye_mesh_delta_{figure_name(args)}.png"
+    figure_path = figure_folder / f"bullseye_mesh_delta_pct_{figure_name(args)}.png"
     figure = bullseye_grid(polar, vmax, f"{COLOURBAR_LABEL}; no smoothing")
     figure.savefig(figure_path, dpi=200, bbox_inches="tight")
     plt.close(figure)

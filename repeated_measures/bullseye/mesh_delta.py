@@ -1,21 +1,21 @@
 #################################################################################################################################################
-# This script computes the change in LV wall thickness (CGPS10 - CGPS1, in mm) of single subjects on the mesh.
+# This script computes the change in LV wall thickness (CGPS10 - CGPS1, in mm) of single point on the mesh.
 # For each subject the CGPS10 wall (surfaces/myocardium.vtk) is rigidly registered onto the CGPS1 wall with ICP, started both from the raw
 # scanner frames and from the long-axis alignment of the two lv17 transforms, keeping the start with the smallest residual. The
 # CGPS10 thickness (surfaces/dist_source.vtk) is then moved onto each CGPS1 endocardial vertex along a straight line through the wall:
 # the vertex's normal, averaged over its neighbours as the pipeline does with its thickness vectors so neighbouring lines do not cross,
 # is followed both into the cavity and out into the wall, up to --max-distance-mm each way. The nearest crossing of the registered
-# CGPS10 endocardium that faces the same way gives the CGPS10 thickness, interpolated over the crossed triangle (no value when there is
-# no crossing), and the difference is taken per CGPS1 vertex.
+# CGPS10 endocardium that faces the same way gives the CGPS10 thickness, interpolated over the crossed triangle,
+# and the difference is taken per CGPS1 vertex.
 # Each subject's difference mesh (delta_mesh.vtk, binary) and registration (registration.json) are saved in
 # <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/<CGPS1 id>_<CGPS10 id>/, and the registration quality of all of them in
 # registration_qc.csv in that run folder. Saved registrations are reused (unless --overwrite) and the difference mesh is only remade
 # for another --max-distance-mm or matching method (MATCH_METHOD). Without --all only --n random subjects (or --subjects) are
 # processed; the same --n and --seed pick the same subjects in the two bullseye scripts. Subjects run in parallel with --workers.
-# It needs the links table <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv (comparative_analysis/compare.py) and the finished pipeline runs
+# It needs the links table <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv and the finished pipeline runs
 # with 0 mm aortic exclusion of both datasets, e.g. output/CGPS1_0mm and output/CGPS10_0mm.
 # e.g. uv run repeated_measures/bullseye/mesh_delta.py --all --workers 8
-#      uv run repeated_measures/bullseye/mesh_delta.py --n 20 --seed 0
+#      uv run repeated_measures/bullseye/mesh_delta.py --n 20 --seed 0 --max-distance-mm 5 --workers 8
 #################################################################################################################################################
 
 import argparse
