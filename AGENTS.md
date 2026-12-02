@@ -100,7 +100,11 @@
     endocardium per AHA segment (share above a threshold and share unmatched, over the subjects processed so far) is
     summarised with `uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3`. The mesh change is checked
     against the registration-free segment method (change of each scan's own segment medians; Bland-Altman, correlation
-    and mean difference per segment) with `uv run repeated_measures/bullseye/compare_segment_methods.py`. A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
+    and mean difference per segment) with `uv run repeated_measures/bullseye/compare_segment_methods.py`. To look at the
+    registration in 3D Slicer, `uv run repeated_measures/bullseye/slicer_overlay.py --subjects <CGPS1 ids>` writes each
+    subject's CGPS1 surfaces and the CGPS10 surfaces moved by ICP (myocardium, and endocardium with the thickness), the ICP
+    as an ITK transform for the CGPS10 CT and a `load_in_slicer.py` to run in Slicer's Python console, to the subject's
+    `slicer/` folder in `output/CGPS1_CGPS10_mesh_delta_0mm/` (after `mesh_delta.py`). A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
     patient summary measurement is fitted in R (package `nlme`) with
     `Rscript repeated_measures/LMM.R --measurement lvm_average_thickness_mm` (add `--dropouts` to also use the CGPS1
     subjects without follow-up; needs only `nlme`, which comes with R); it prints and saves the change per HT class and sex, the HT and sex interactions and an
