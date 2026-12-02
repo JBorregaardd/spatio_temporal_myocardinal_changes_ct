@@ -12,12 +12,14 @@ never re-synced away and an active conda environment does not matter. Examples:
     uv run side_project/valve_planes/valve.py check
     uv run side_project/valve_planes/valve.py smoke mitral
     uv run side_project/valve_planes/valve.py train mitral --lr 1e-5 --note "lower lr"
+    uv run side_project/valve_planes/valve.py train mitral --label-smoothing 0.1 --layer-decay 0.75 --undecay-norm
     uv run side_project/valve_planes/valve.py logs mitral
     uv run side_project/valve_planes/valve.py runs
     uv run side_project/valve_planes/valve.py test mitral          # ensemble of the fold models on the test set
     uv run side_project/valve_planes/valve.py errors mitral
     uv run side_project/valve_planes/valve.py plots mitral
     uv run side_project/valve_planes/valve.py review mitral        # scans where the model and labels.csv disagree
+    uv run side_project/valve_planes/valve.py oof mitral           # loss and errors per phase, out of fold
     uv run side_project/valve_planes/valve.py classify --images <ct folder> --segmentations <seg folder> \
         --run CGPS10_ED                         # both valves of a new dataset; IMAGE_FOLDER etc. from .env by default
 """
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 import shlex
@@ -49,11 +52,13 @@ from rich.table import Table
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 CONFIG_PATH = HERE / "valve_config.yaml"
+RESULTS_DIR = HERE / "results"
 LABEL_NAMES = {0: "closed", 1: "open"}
 SPLITS = ("train", "val", "test")
 SCANS_PER_WORKER = 25
 INFER_ENTRY = "import sys; from glovita.cli.infer import main; sys.exit(main())"
 INFER_BATCH_SIZE = 8
+CFA_PHASE_PREFIX = "CFA_"
 TORCH_CHECK = (
     "import json, torch; print(json.dumps({'version': torch.__version__, 'cuda': torch.cuda.is_available(), "
     "'device': torch.cuda.get_device_name(0) if torch.cuda.is_available() else None}))"
@@ -86,6 +91,18 @@ class Paths:
     data_dir: Path
     glovita_dir: Path
     planes_dir: Path
+    results_dir: Path = RESULTS_DIR
+
+    def classify_results(self, run: str) -> Path:
+        """Return the folder of the tables and plots of a classify run.
+
+        Args:
+            run: Name of the classify run.
+
+        Returns:
+            Path of ``<results_dir>/classify/<run>``.
+        """
+        return self.results_dir / "classify" / run
 
     def crops(self, valve: str) -> Path:
         """Return the GloViTa dataset folder of one valve.
@@ -223,10 +240,12 @@ def load_paths() -> Paths:
         raise typer.Exit(1)
     data_dir = Path(values["VALVE_DATA_DIR"]).expanduser()
     planes_dir = os.environ.get("VALVE_PLANES_DIR")
+    results_dir = os.environ.get("VALVE_RESULTS_DIR")
     return Paths(
         data_dir=data_dir,
         glovita_dir=Path(values["GLOVITA_DIR"]).expanduser(),
         planes_dir=Path(planes_dir).expanduser() if planes_dir else data_dir / "valve_planes",
+        results_dir=Path(results_dir).expanduser() if results_dir else RESULTS_DIR,
     )
 
 
@@ -272,7 +291,16 @@ def build_train_args(config: dict[str, Any], settings: dict[str, Any], crops_dir
     Returns:
         The arguments, starting with ``--mirror_axes``.
     """
-    args = ["--mirror_axes", *map(str, config["mirror_axes"]), "--task.metrics", *config["metrics"]]
+    args = ["--mirror_axes", *map(str, config["mirror_axes"])]
+    if settings.get("layer_decay"):
+        args += ["--layer_decay", str(float(settings["layer_decay"]))]
+    if settings.get("freeze_blocks"):
+        args += ["--freeze_blocks", str(int(settings["freeze_blocks"]))]
+    args += ["--task.metrics", *config["metrics"]]
+    if settings.get("label_smoothing"):
+        args += ["--task.label_smoothing", str(float(settings["label_smoothing"]))]
+    if settings.get("undecay_norm"):
+        args += ["--optimizer.undecay_norm"]
     args += [
         "--optimizer.name", "AdamW",
         "--optimizer.lr", str(float(settings["lr"])),
@@ -295,11 +323,27 @@ def build_train_args(config: dict[str, Any], settings: dict[str, Any], crops_dir
     args += ["model.encoder:nnfoundation_encoder_config"]
     args += ["--model.encoder.checkpoint_path", config["encoders"][settings["encoder"]]]
     args += ["--model.encoder.input_channels", "1", "--model.encoder.input_shape", *map(str, config["input_shape"])]
+    if settings.get("drop_path") is not None:
+        args += ["--model.encoder.drop_path_rate", str(float(settings["drop_path"]))]
     args += ["model.head:classification_head_config"]
     args += ["--model.head.dropout", str(float(settings.get("head_dropout") or 0.0)), "logger:no_logger_config"]
     if settings.get("linear_probe"):
         args += ["peft:linear_probing_config"]
     return args
+
+
+def vit_only_settings(settings: dict[str, Any]) -> list[str]:
+    """Return the ViT-only settings that are set although the encoder is not the ViT.
+
+    Args:
+        settings: Merged settings from ``train_settings``.
+
+    Returns:
+        Names among ``drop_path``, ``layer_decay`` and ``freeze_blocks``; empty for the ViT.
+    """
+    if settings["encoder"] == Encoder.vit.value:
+        return []
+    return [name for name in ("drop_path", "layer_decay", "freeze_blocks") if settings.get(name)]
 
 
 def valve_of(data_root_dir: str) -> str:
@@ -386,6 +430,34 @@ def read_json(path: Path) -> Optional[dict[str, Any]]:
     return json.loads(path.read_text()) if path.exists() else None
 
 
+def regularisation_summary(resolved: dict[str, Any]) -> str:
+    """Summarise the settings against overfitting of a run from its resolved GloViTa config.
+
+    Args:
+        resolved: ``resolved_config.json`` of a fold.
+
+    Returns:
+        E.g. ``wd 0.05, undecay norm, head dropout 0.1, ls 0.1, drop path 0.3, layer decay 0.75, freeze 12``; settings
+        that are off are left out.
+    """
+    optimizer, task = resolved.get("optimizer", {}), resolved.get("task", {})
+    model, add_log = resolved.get("model", {}), resolved.get("add_log") or {}
+    parts = [f"wd {optimizer['weight_decay']:g}"] if optimizer.get("weight_decay") is not None else []
+    if optimizer.get("undecay_norm"):
+        parts.append("undecay norm")
+    if model.get("head", {}).get("dropout"):
+        parts.append(f"head dropout {model['head']['dropout']:g}")
+    if task.get("label_smoothing"):
+        parts.append(f"ls {task['label_smoothing']:g}")
+    if model.get("encoder", {}).get("drop_path_rate") is not None:
+        parts.append(f"drop path {model['encoder']['drop_path_rate']:g}")
+    if add_log.get("layer_decay"):
+        parts.append(f"layer decay {add_log['layer_decay']:g}")
+    if add_log.get("freeze_blocks"):
+        parts.append(f"freeze {add_log['freeze_blocks']}")
+    return ", ".join(parts)
+
+
 def summarize_run(run: Run) -> dict[str, Any]:
     """Collect the settings and validation results of one fold run.
 
@@ -409,6 +481,7 @@ def summarize_run(run: Run) -> dict[str, Any]:
         "encoder": encoder,
         "peft": resolved.get("peft", {}).get("method", ""),
         "lr": resolved.get("optimizer", {}).get("lr"),
+        "settings": regularisation_summary(resolved),
         "epochs": f"{len(history.get('val', []))}/{resolved.get('training', {}).get('epochs', '?')}",
         "status": "done" if final else "running or stopped",
         "best_metric": best_metric.removeprefix("val_"),
@@ -426,7 +499,36 @@ def mean_and_spread(values: list[float]) -> tuple[Optional[float], Optional[floa
     return statistics.mean(values), statistics.stdev(values) if len(values) > 1 else 0.0
 
 
-def summarize_experiment(experiment: Experiment) -> dict[str, Any]:
+def run_results_dir(results_dir: Path, experiment: Experiment) -> Path:
+    """Return the folder of the tables and plots of a trained run, outside the GloViTa run folder.
+
+    Args:
+        results_dir: Results folder of the side project.
+        experiment: The run.
+
+    Returns:
+        Path of ``<results_dir>/runs/<valve>/<run folder name>``.
+    """
+    return results_dir / "runs" / experiment.valve / experiment.name
+
+
+def run_result(results_dir: Path, experiment: Experiment, filename: str) -> Path:
+    """Return where a table of a run lives: in the results folder, else where older versions wrote it.
+
+    Args:
+        results_dir: Results folder of the side project.
+        experiment: The run.
+        filename: File name, e.g. ``test_metrics.json``.
+
+    Returns:
+        The existing file in the results folder or the GloViTa run folder, else the results folder path.
+    """
+    path = run_results_dir(results_dir, experiment) / filename
+    legacy = experiment.output(filename)
+    return legacy if not path.exists() and legacy.exists() else path
+
+
+def summarize_experiment(experiment: Experiment, results_dir: Path = RESULTS_DIR) -> dict[str, Any]:
     """Collect the settings and results of a run over its folds for the ``runs`` table.
 
     The validation metrics are averaged over the folds that finished; each fold is scored on its own validation
@@ -434,6 +536,7 @@ def summarize_experiment(experiment: Experiment) -> dict[str, Any]:
 
     Args:
         experiment: The run.
+        results_dir: Results folder of the side project, holding the test metrics.
 
     Returns:
         Dict with the run name, settings, progress, the per-fold best validation values with their mean and spread,
@@ -450,6 +553,7 @@ def summarize_experiment(experiment: Experiment) -> dict[str, Any]:
         "encoder": first["encoder"],
         "peft": first["peft"],
         "lr": first["lr"],
+        "settings": first["settings"],
         "n_folds": experiment.n_folds,
         "folds_done": len(finals),
         "epochs": folds[-1]["epochs"],
@@ -463,7 +567,7 @@ def summarize_experiment(experiment: Experiment) -> dict[str, Any]:
         "final_val_balanced_accuracy": mean_and_spread(
             [final["final_val_Balanced_Accuracy"] for final in finals if "final_val_Balanced_Accuracy" in final]
         )[0],
-        "test": read_json(experiment.output("test_metrics.json")),
+        "test": read_json(run_result(results_dir, experiment, "test_metrics.json")),
         "note": first["note"],
     }
 
@@ -596,6 +700,7 @@ def infer_command(
     batch_size: int,
     loader_workers: Optional[int] = None,
     progress: bool = False,
+    fold: Optional[str] = None,
 ) -> list[str]:
     """Build the ``glovita_infer`` command that applies the ensemble of the fold models of a run to a dataset.
 
@@ -611,6 +716,7 @@ def infer_command(
         batch_size: Scans per batch (``dataloading.eval_batch_size``).
         loader_workers: Data loader processes (``dataloading.num_workers``); ``None`` keeps GloViTa's default.
         progress: Run through ``infer_glovita.py``, which prints a progress line after every batch.
+        fold: Apply only this fold's model (its folder name, e.g. ``"0"``) instead of the ensemble.
 
     Returns:
         The command and its arguments.
@@ -621,6 +727,8 @@ def infer_command(
         "--exp_dir", str(experiment_dir), "--checkpoint", "best", "--metrics", "acc", "f1",
         "--pred_output", str(pred_path), "--dataloading.eval_batch_size", str(batch_size),
     ]  # fmt: skip
+    if fold is not None:
+        command += ["--fold", fold]
     if loader_workers is not None:
         command += ["--dataloading.num_workers", str(loader_workers)]
     return command + ["data:generic3d_dataset_config", "--data.data_root_dir", str(dataset_dir)]
@@ -671,6 +779,10 @@ def start_training(valve: Valve, smoke: bool, foreground: bool, dry_run: bool, o
     paths = load_paths()
     config = load_config()
     settings = train_settings(config, smoke, overrides)
+    vit_only = vit_only_settings(settings)
+    if vit_only:
+        console.print(f"[red]{', '.join(vit_only)} only work(s) with the ViT encoder, not {settings['encoder']}.[/red]")
+        raise typer.Exit(1)
     crops_dir = paths.crops(valve.value)
     command = [str(paths.python), str(HERE / "train_glovita.py"), *build_train_args(config, settings, crops_dir)]
     if dry_run:
@@ -705,6 +817,24 @@ def train(
     head_dropout: Optional[float] = typer.Option(
         None, min=0.0, max=0.99, help="Dropout before the classifier in the classification head."
     ),
+    weight_decay: Optional[float] = typer.Option(None, min=0.0, help="AdamW weight decay."),
+    undecay_norm: Optional[bool] = typer.Option(
+        None,
+        "--undecay-norm/--decay-norm",
+        help="Leave norms, biases, layer scales and the position embedding out of weight decay.",
+    ),
+    label_smoothing: Optional[float] = typer.Option(
+        None, min=0.0, max=0.99, help="Label smoothing, e.g. 0.1 (targets 0.05/0.95); val loss is then not comparable."
+    ),
+    drop_path: Optional[float] = typer.Option(
+        None, min=0.0, max=0.99, help="Stochastic depth rate of the ViT (default: the checkpoint's value)."
+    ),
+    layer_decay: Optional[float] = typer.Option(
+        None, min=0.01, max=1.0, help="Learning rate factor per ViT block towards the input, e.g. 0.75."
+    ),
+    freeze_blocks: Optional[int] = typer.Option(
+        None, min=0, help="Freeze the patch embedding and the first N ViT blocks."
+    ),
     folds: Optional[int] = typer.Option(None, min=1, help="Cross-validation folds to train (cv_folds)."),
     batch_size: Optional[int] = typer.Option(None, help="Batch size."),
     encoder: Optional[Encoder] = typer.Option(None, help="Pretrained encoder."),
@@ -721,6 +851,12 @@ def train(
         "lr": lr,
         "epochs": epochs,
         "head_dropout": head_dropout,
+        "weight_decay": weight_decay,
+        "undecay_norm": undecay_norm,
+        "label_smoothing": label_smoothing,
+        "drop_path": drop_path,
+        "layer_decay": layer_decay,
+        "freeze_blocks": freeze_blocks,
         "cv_folds": folds,
         "batch_size": batch_size,
         "encoder": encoder.value if encoder else None,
@@ -780,10 +916,11 @@ def runs(valve: Optional[Valve] = typer.Argument(None, help="Only show runs of t
     if not experiments:
         console.print(f"No runs in {paths.experiments_dir}.")
         return
-    table = Table("run", "valve", "encoder", "peft", "lr", "folds", "epochs", "best val", "final val F1 / bal acc")
+    table = Table("run", "valve", "encoder", "peft", "lr", "settings", "folds", "epochs", "best val")
+    table.add_column("final val F1 / bal acc")
     table.add_column("test F1 / AUROC")
     table.add_column("note")
-    for summary in map(summarize_experiment, experiments):
+    for summary in (summarize_experiment(experiment, paths.results_dir) for experiment in experiments):
         test = summary["test"] or {}
         best = f"{summary['best_metric']} {format_metric(summary['best_val_mean'])}"
         if summary["n_folds"] > 1 and summary["best_val_spread"] is not None:
@@ -796,6 +933,7 @@ def runs(valve: Optional[Valve] = typer.Argument(None, help="Only show runs of t
             summary["encoder"],
             summary["peft"],
             f"{summary['lr']:g}" if summary["lr"] is not None else "-",
+            summary["settings"],
             f"{summary['folds_done']}/{summary['n_folds']}",
             summary["epochs"],
             best,
@@ -826,15 +964,17 @@ def test(
             "  Wait until training has finished."
         )
         raise typer.Exit(1)
-    metrics_path = selected.output("test_metrics.json")
+    metrics_path = run_result(paths.results_dir, selected, "test_metrics.json")
     console.print(f"Run: {selected.name}")
     if len(trained) > 1:
         console.print(f"Ensemble of {len(trained)} fold models (mean of their predicted probabilities)")
     if metrics_path.exists() and not force:
         print_metrics("Test results (already evaluated; --force to run again)", json.loads(metrics_path.read_text()))
         return
+    out_dir = run_results_dir(paths.results_dir, selected)
+    out_dir.mkdir(parents=True, exist_ok=True)
     pred_path = selected.output("test_predictions.pt")
-    csv_path = selected.output("test_predictions.csv")
+    csv_path, metrics_path = out_dir / "test_predictions.csv", out_dir / "test_metrics.json"
     infer = infer_command(paths, selected.path, pred_path, paths.crops(valve.value), batch_size)
     if launch(infer, paths.glovita_dir, None):
         raise typer.Exit(1)
@@ -858,7 +998,7 @@ def errors(
     """List the misclassified test scans of a run, sorted by predicted probability of open."""
     paths = load_paths()
     selected = select_experiment(paths, valve.value, run)
-    csv_path = selected.output("test_predictions.csv")
+    csv_path = run_result(paths.results_dir, selected, "test_predictions.csv")
     require(csv_path, f"Run `valve.py test {valve.value}` first.")
     rows = sorted(read_predictions(csv_path), key=lambda row: row["p_open"])
     key = load_blinded_key(paths) if show_phase else {}
@@ -943,9 +1083,9 @@ def plots(
 
     paths = load_paths()
     selected = select_experiment(paths, valve.value, run)
-    summary = summarize_experiment(selected)
-    out_dir = selected.path / "plots"
-    out_dir.mkdir(exist_ok=True)
+    summary = summarize_experiment(selected, paths.results_dir)
+    out_dir = run_results_dir(paths.results_dir, selected) / "plots"
+    out_dir.mkdir(parents=True, exist_ok=True)
     settings = f"{summary['encoder']} {summary['peft'].replace('_', ' ')}, lr {summary['lr']:g}, run {summary['run']}"
     if summary["note"]:
         settings += f" ({summary['note']})"
@@ -965,7 +1105,7 @@ def plots(
         figures.plot_training_curves(history, best_metric, title, settings, curves_path)
         written.append(curves_path)
 
-    csv_path = selected.output("test_predictions.csv")
+    csv_path = run_result(paths.results_dir, selected, "test_predictions.csv")
     if not csv_path.exists():
         console.print(
             f"[yellow]No test predictions yet; run `valve.py test {valve.value}` for the other plots.[/yellow]"
@@ -1088,9 +1228,10 @@ def review(
     scans = write_review_dataset(review_dir, crops_dir, read_manual_labels(labels_csv, valve.value))
     console.print(f"Run: {selected.name}\nPredicting {len(scans)} labelled {valve.value} scans")
 
-    out_dir = selected.path / "review"
-    out_dir.mkdir(exist_ok=True)
-    pred_path, csv_path = out_dir / "all_predictions.pt", out_dir / "all_predictions.csv"
+    out_dir = run_results_dir(paths.results_dir, selected) / "review"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (selected.path / "review").mkdir(exist_ok=True)
+    pred_path, csv_path = selected.path / "review" / "all_predictions.pt", out_dir / "all_predictions.csv"
     infer = infer_command(paths, selected.path, pred_path, review_dir, batch_size)
     if launch(infer, paths.glovita_dir, None):
         raise typer.Exit(1)
@@ -1115,6 +1256,269 @@ def review(
     console.print(table)
     console.print(f"{len(wrong)} of {len(rows)} scans disagree. Scan ids: {ids_path}")
     console.print(f"Relabel: uv run side_project/valve_planes/label_valves.py {paths.planes_dir} --only {ids_path}")
+
+
+def circular_offset(phase_pct: float, reference_pct: float) -> float:
+    """Signed distance in % of the R-R interval from a reference phase, wrapped to [-50, 50).
+
+    Args:
+        phase_pct: Phase in % of the R-R interval.
+        reference_pct: Reference phase, e.g. the patient's ED.
+
+    Returns:
+        E.g. 5 for ED + 5 %, -10 for 95 % with ED at 5 %.
+    """
+    return (phase_pct - reference_pct + 50) % 100 - 50
+
+
+def read_cardiac_cycle(path: Path) -> dict[str, tuple[float, float]]:
+    """Read the ED and ES phase of every CFA-2 patient from ``patient_curves.csv`` of ``cfa/volume_curves.py``.
+
+    Args:
+        path: ``patient_curves.csv`` with ``patient_id``, ``ed_phase_pct`` and ``es_phase_pct``.
+
+    Returns:
+        Patient id to (ED phase, ES phase) in % of the R-R interval; empty if the file does not exist.
+    """
+    if not path.exists():
+        return {}
+    with open(path, newline="") as file:
+        return {
+            row["patient_id"]: (float(row["ed_phase_pct"]), float(row["es_phase_pct"]))
+            for row in csv.DictReader(file)
+            if row.get("ed_phase_pct") and row.get("es_phase_pct")
+        }
+
+
+def phase_group(phase: str, patient_id: str, cycle: dict[str, tuple[float, float]]) -> str:
+    """Name the phase group of a scan: the key's phase for CGPS scans, the offset from ED or ES for CFA-2 scans.
+
+    Args:
+        phase: Phase from ``blinded_key.csv``, e.g. ``ED`` or ``CFA_35``.
+        patient_id: Patient id from ``blinded_key.csv``.
+        cycle: Output of ``read_cardiac_cycle``.
+
+    Returns:
+        E.g. ``ED``, ``CFA ED+5`` or ``CFA ES-5`` (the nearer of ED and ES); the key's phase if the patient has no
+        volume curve.
+    """
+    if not phase.startswith(CFA_PHASE_PREFIX) or patient_id not in cycle:
+        return phase
+    pct = float(phase.removeprefix(CFA_PHASE_PREFIX))
+    offsets = dict(zip(("ED", "ES"), (circular_offset(pct, reference) for reference in cycle[patient_id])))
+    anchor = min(offsets, key=lambda name: abs(offsets[name]))
+    return f"CFA {anchor}" if offsets[anchor] == 0 else f"CFA {anchor}{offsets[anchor]:+.0f}"
+
+
+def phase_group_order(group: str) -> tuple[int, str, float]:
+    """Sort key of the phase groups: CGPS phases first, then CFA-2 around ED, then around ES, each by offset."""
+    match = re.fullmatch(r"CFA (ED|ES)([+-]\d+)?", group)
+    if match:
+        return 1, match.group(1), float(match.group(2) or 0)
+    return (2 if group.startswith(CFA_PHASE_PREFIX) else 0), group, 0.0
+
+
+def scan_loss(label: int, p_open: float) -> float:
+    """Cross-entropy of one scan from its predicted probability of open (clipped at 1e-7)."""
+    p_true = p_open if label == 1 else 1 - p_open
+    return -math.log(max(p_true, 1e-7))
+
+
+def out_of_fold_rows(
+    fold_rows: dict[str, list[dict[str, Any]]],
+    key: dict[str, dict[str, str]],
+    cycle: dict[str, tuple[float, float]],
+) -> list[dict[str, Any]]:
+    """Combine the per-fold validation predictions with patient, phase group and loss.
+
+    Args:
+        fold_rows: Fold name to the rows of ``read_predictions`` of its validation scans.
+        key: Output of ``load_blinded_key``; scans missing from it get patient and phase ``?``.
+        cycle: Output of ``read_cardiac_cycle``.
+
+    Returns:
+        One row per scan with ``fold``, ``patient_id``, ``phase``, ``group`` and ``loss`` added.
+    """
+    rows = []
+    for fold, predictions in fold_rows.items():
+        for row in predictions:
+            info = key.get(row["case_id"], {})
+            patient, phase = info.get("patient_id", "?"), info.get("phase", "?")
+            rows.append(
+                {
+                    **row,
+                    "fold": fold,
+                    "patient_id": patient,
+                    "phase": phase,
+                    "group": phase_group(phase, patient, cycle),
+                    "loss": scan_loss(row["label"], row["p_open"]),
+                }
+            )
+    return rows
+
+
+def summarize_by_group(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Summarise out-of-fold predictions per phase group, plus a final ``all`` row.
+
+    Args:
+        rows: Output of ``out_of_fold_rows``.
+
+    Returns:
+        Per group: ``group``, ``n``, ``closed``, ``open``, ``errors``, ``error_rate``, ``mean_loss``, ``loss_share``
+        (share of the summed loss of all scans) and ``balanced_accuracy`` (mean recall over the classes present).
+    """
+    total_loss = sum(row["loss"] for row in rows) or 1.0
+    groups = sorted({row["group"] for row in rows}, key=phase_group_order)
+    summaries = []
+    for group, members in [(group, [row for row in rows if row["group"] == group]) for group in groups] + [
+        ("all", rows)
+    ]:
+        recalls = [
+            statistics.mean(row["pred"] == label for row in members if row["label"] == label)
+            for label in sorted({row["label"] for row in members})
+        ]
+        errors = sum(row["pred"] != row["label"] for row in members)
+        group_loss = sum(row["loss"] for row in members)
+        summaries.append(
+            {
+                "group": group,
+                "n": len(members),
+                "closed": sum(row["label"] == 0 for row in members),
+                "open": sum(row["label"] == 1 for row in members),
+                "errors": errors,
+                "error_rate": errors / len(members),
+                "mean_loss": group_loss / len(members),
+                "loss_share": group_loss / total_loss,
+                "balanced_accuracy": statistics.mean(recalls),
+            }
+        )
+    return summaries
+
+
+def write_rows(path: Path, rows: list[dict[str, Any]], columns: list[str]) -> None:
+    """Write dict rows to a CSV with the given columns, rounding floats to 4 decimals."""
+    with open(path, "w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(columns)
+        for row in rows:
+            writer.writerow([f"{row[name]:.4f}" if isinstance(row[name], float) else row[name] for name in columns])
+
+
+def splits_changed_after_run(crops_dir: Path, experiment: Experiment) -> bool:
+    """Whether ``splits.json`` was written after the run started, so it may not be the split the run trained on.
+
+    Args:
+        crops_dir: GloViTa dataset folder of the valve.
+        experiment: The run; its folder name starts with the start time ``YYYYmmdd_HHMMSS``.
+
+    Returns:
+        True if the split file is newer than the run's start; False if it is older or the start time is unknown.
+    """
+    try:
+        started = datetime.strptime(experiment.name[:15], "%Y%m%d_%H%M%S")
+    except ValueError:
+        return False
+    return datetime.fromtimestamp((crops_dir / "splits.json").stat().st_mtime) > started
+
+
+@app.command()
+def oof(
+    valve: Valve = typer.Argument(..., help="Valve of the run."),
+    run: Optional[str] = typer.Option(None, help="Run folder name or a unique part of it; default: the latest run."),
+    batch_size: int = typer.Option(INFER_BATCH_SIZE, min=1, help="Scans per batch; lower it if the GPU runs out."),
+    curves: Optional[Path] = typer.Option(
+        None, help="patient_curves.csv of cfa/volume_curves.py; default <PROJECT_ROOT>/df/cfa/patient_curves.csv."
+    ),
+    force: bool = typer.Option(False, help="Predict again even if a fold was already done."),
+) -> None:
+    """Out-of-fold check: every fold's best model predicts its own validation patients; loss and errors per phase.
+
+    Each validation scan is predicted by the one model that did not train on it, so together the folds show where the
+    validation loss of the cross-validation comes from: CGPS ED/ES or the CFA-2 phases around ED and ES (grouped by
+    their offset from the patient's ED or ES). Many errors at the transitions point to ambiguous labels rather than
+    overfitting. Needs the splits.json the run was trained with.
+    """
+    paths = load_paths()
+    selected = select_experiment(paths, valve.value, run)
+    if selected.n_folds < 2:
+        console.print(
+            f"[red]{selected.name} has no cross-validation folds, so it has no out-of-fold predictions.[/red]"
+        )
+        raise typer.Exit(1)
+    if len(selected.trained_folds) < selected.n_folds:
+        console.print(
+            f"[red]Only {len(selected.trained_folds)} of {selected.n_folds} folds have a best checkpoint.[/red]"
+        )
+        raise typer.Exit(1)
+    crops_dir = paths.crops(valve.value)
+    require(crops_dir / "splits.json", "Export the crops first (export_crops.py).")
+    splits = read_splits(crops_dir)
+    labels = json.loads((crops_dir / "labels.json").read_text())
+    if splits_changed_after_run(crops_dir, selected):
+        console.print(
+            "[yellow]splits.json was written after this run started. The results are only valid if the export kept "
+            "the same split (same labels, seed and --folds).[/yellow]"
+        )
+    console.print(f"Run: {selected.name}")
+
+    out_dir = run_results_dir(paths.results_dir, selected) / "oof"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fold_rows = {}
+    for fold_run in selected.folds:
+        fold = fold_run.path.name
+        csv_path = out_dir / f"fold{fold}_predictions.csv"
+        if force or not csv_path.exists():
+            dataset_dir = paths.data_dir / "oof" / valve.value / f"fold{fold}"
+            val_labels = {scan: labels[scan] for scan in splits[int(fold)]["val"] if scan in labels}
+            scans = write_review_dataset(dataset_dir, crops_dir, val_labels)
+            console.print(f"Fold {fold}: predicting its {len(scans)} validation scans")
+            pred_path = selected.path / "oof" / f"fold{fold}_predictions.pt"
+            infer = infer_command(paths, selected.path, pred_path, dataset_dir, batch_size, fold=fold)
+            if launch(infer, paths.glovita_dir, None):
+                raise typer.Exit(1)
+            to_csv = [str(paths.python), str(HERE / "predictions_to_csv.py"), str(pred_path), str(csv_path)]
+            if launch(to_csv, HERE, None):
+                raise typer.Exit(1)
+        fold_rows[fold] = read_predictions(csv_path)
+
+    key = load_blinded_key(paths) if (paths.data_dir / "blinded_key.csv").exists() else {}
+    curves_path = curves or Path(os.environ.get("PROJECT_ROOT") or REPO_ROOT) / "df" / "cfa" / "patient_curves.csv"
+    cycle = read_cardiac_cycle(curves_path)
+    rows = out_of_fold_rows(fold_rows, key, cycle)
+    if not key:
+        console.print("[yellow]No blinded_key.csv, so no phases; only the totals are shown.[/yellow]")
+    if any(row["phase"].startswith(CFA_PHASE_PREFIX) and row["group"] == row["phase"] for row in rows):
+        console.print(
+            f"[yellow]Some CFA-2 patients have no ED/ES in {curves_path}; their phase is kept as is.[/yellow]"
+        )
+    summaries = summarize_by_group(rows)
+    scan_columns = ["case_id", "fold", "patient_id", "phase", "group", "label", "pred", "p_open", "loss"]
+    write_rows(out_dir / "oof_predictions.csv", sorted(rows, key=lambda row: -row["loss"]), scan_columns)
+    group_columns = list(summaries[0])
+    write_rows(out_dir / "oof_by_phase.csv", summaries, group_columns)
+
+    table = Table(
+        "phase", "scans", "closed / open", "errors", "error rate", "mean loss", "share of loss", "bal. acc",
+        title=f"{valve.value}: out-of-fold validation, run {selected.short_name}",
+    )  # fmt: skip
+    for summary in summaries:
+        table.add_row(
+            summary["group"],
+            str(summary["n"]),
+            f"{summary['closed']} / {summary['open']}",
+            str(summary["errors"]),
+            f"{summary['error_rate']:.1%}",
+            f"{summary['mean_loss']:.3f}",
+            f"{summary['loss_share']:.1%}",
+            f"{summary['balanced_accuracy']:.3f}",
+            style="bold" if summary["group"] == "all" else None,
+        )
+    console.print(table)
+    console.print(
+        "Loss: cross-entropy of the predicted probability, without label smoothing. bal. acc: mean recall of the "
+        "classes present in the group."
+    )
+    console.print(f"Tables: {out_dir / 'oof_by_phase.csv'}\n        {out_dir / 'oof_predictions.csv'} (worst first)")
 
 
 def input_folder(value: Optional[str], env_name: str, option: str) -> Path:
@@ -1164,11 +1568,12 @@ def export_inference_crops(
     out_dir: Path,
     valves: list[str],
     workers: int,
+    results_dir: Optional[Path] = None,
 ) -> dict[str, list[str]]:
     """Locate the valve planes and export the crops of the valves for unlabelled scans, in parallel processes.
 
     Each worker handles one scan: it reads the CT once, locates both valves and writes the crop of every valve.
-    Scans whose crops all exist are skipped. Failures are written to ``<out_dir>/failed.csv``.
+    Scans whose crops all exist are skipped. Failures are written to ``<results_dir>/failed.csv``.
 
     Args:
         scans: Scan id to CT path.
@@ -1177,6 +1582,7 @@ def export_inference_crops(
         out_dir: Output folder; planes go to ``valve_planes/``, crops to ``crops/<valve>/``.
         valves: Valve names.
         workers: Number of worker processes; 1 runs in this process.
+        results_dir: Folder for ``failed.csv``; default ``out_dir``.
 
     Returns:
         Valve name to the sorted scan ids with a crop of that valve.
@@ -1217,7 +1623,9 @@ def export_inference_crops(
                 for future in as_completed(futures):
                     finish(futures[future], future.result())
     if failed:
-        with open(out_dir / "failed.csv", "w", newline="") as file:
+        failed_dir = results_dir or out_dir
+        failed_dir.mkdir(parents=True, exist_ok=True)
+        with open(failed_dir / "failed.csv", "w", newline="") as file:
             writer = csv.writer(file)
             writer.writerow(["scan_id", "error"])
             writer.writerows(sorted(failed.items()))
@@ -1416,7 +1824,15 @@ def classify(
         None, help="Segmentation file name pattern; default SEGMENTATION_PATTERN in .env, else {id}.heart.nii.gz."
     ),
     run: Optional[str] = typer.Option(
-        None, "--run", help="Name of this classification, used for the CSV, e.g. CGPS10_ED; default the images folder."
+        None,
+        "--run",
+        help="Name of this classification, used for the CSV, e.g. CGPS10_ED; default the --env-prefix, else the "
+        "images folder.",
+    ),
+    env_prefix: Optional[str] = typer.Option(
+        None,
+        help="Read the defaults from <PREFIX>_IMAGE_FOLDER, <PREFIX>_IMAGE_PATTERN, <PREFIX>_SEGMENTATION_FOLDER and "
+        "<PREFIX>_SEGMENTATION_PATTERN in .env instead, e.g. CFA for the multiphase CFA-2 scans.",
     ),
     aortic_model: Optional[str] = typer.Option(
         None, help="Trained aortic run folder name or a unique part of it; default: the latest aortic run."
@@ -1424,7 +1840,9 @@ def classify(
     mitral_model: Optional[str] = typer.Option(
         None, help="Trained mitral run folder name or a unique part of it; default: the latest mitral run."
     ),
-    output: Optional[str] = typer.Option(None, help="Output folder; default <VALVE_DATA_DIR>/classify/<run>."),
+    output: Optional[str] = typer.Option(
+        None, help="Working folder for the planes, crops and predictions; default <VALVE_DATA_DIR>/classify/<run>."
+    ),
     limit: int = typer.Option(0, help="Only classify the first N scans (0 classifies all)."),
     workers: int = typer.Option(
         min(8, os.cpu_count() or 1), min=1, help="Parallel processes for the valve planes and crops (~1 GB RAM each)."
@@ -1441,19 +1859,23 @@ def classify(
 
     Per scan the valve planes are located from the segmentation and the crops of both valves exported, in parallel
     processes; then the ensemble of the fold models of each valve's run is applied. Writes ``<run>.csv`` with one row
-    per scan and a column per valve. Planes and crops are kept in the output folder, so a rerun skips the scans
-    already done.
+    per scan and a column per valve, its summary and ``failed.csv`` to ``results/classify/<run>/`` of the side
+    project (``VALVE_RESULTS_DIR``). Planes, crops and predictions are kept in the working folder in the data folder,
+    so a rerun skips the scans already done.
     """
     import valve_planes
 
     paths = load_paths()
     chosen = {valve.value for valve in valves} if valves else {valve.value for valve in Valve}
     valve_names = [valve.value for valve in Valve if valve.value in chosen]
-    image_dir = input_folder(images, "IMAGE_FOLDER", "--images")
-    segmentation_dir = input_folder(segmentations, "SEGMENTATION_FOLDER", "--segmentations")
-    image_pattern = image_pattern or os.environ.get("IMAGE_PATTERN") or "{id}.img.nii.gz"
-    segmentation_pattern = segmentation_pattern or os.environ.get("SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
-    run_name = run or image_dir.name
+    prefix = f"{env_prefix.upper()}_" if env_prefix else ""
+    image_dir = input_folder(images, f"{prefix}IMAGE_FOLDER", "--images")
+    segmentation_dir = input_folder(segmentations, f"{prefix}SEGMENTATION_FOLDER", "--segmentations")
+    image_pattern = image_pattern or os.environ.get(f"{prefix}IMAGE_PATTERN") or "{id}.img.nii.gz"
+    segmentation_pattern = (
+        segmentation_pattern or os.environ.get(f"{prefix}SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
+    )
+    run_name = run or (env_prefix.upper() if env_prefix else image_dir.name)
     out_dir = Path(output).expanduser() if output else paths.data_dir / "classify" / run_name
     model_names = {"aortic": aortic_model, "mitral": mitral_model}
     models = {valve: select_experiment(paths, valve, model_names[valve]) for valve in valve_names}
@@ -1473,20 +1895,25 @@ def classify(
         console.print(f"[red]No scans matching {image_pattern!r} in {image_dir}.[/red]")
         raise typer.Exit(1)
     console.print(f"Run: {run_name}\nImages: {image_dir} ({image_pattern}), {len(scans)} scans")
-    console.print(f"Segmentations: {segmentation_dir} ({segmentation_pattern})\nOutput: {out_dir}")
+    results_dir = paths.classify_results(run_name)
+    console.print(f"Segmentations: {segmentation_dir} ({segmentation_pattern})")
+    console.print(f"Planes and crops: {out_dir}\nTables: {results_dir}")
     for valve, model in models.items():
         console.print(f"{valve.capitalize()} model: {model.name}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    exported = export_inference_crops(scans, segmentation_dir, segmentation_pattern, out_dir, valve_names, workers)
+    exported = export_inference_crops(
+        scans, segmentation_dir, segmentation_pattern, out_dir, valve_names, workers, results_dir
+    )
     empty = [valve for valve, scan_ids in exported.items() if not scan_ids]
     if empty:
-        console.print(f"[red]No {' or '.join(empty)} crops could be made; see {out_dir / 'failed.csv'}.[/red]")
+        console.print(f"[red]No {' or '.join(empty)} crops could be made; see {results_dir / 'failed.csv'}.[/red]")
         raise typer.Exit(1)
     predictions = run_inference(paths, models, out_dir, parallel_inference, batch_size, loader_workers)
 
     rows = classification_rows(scans, predictions)
-    csv_path = out_dir / f"{run_name}.csv"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = results_dir / f"{run_name}.csv"
     with open(csv_path, "w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -1501,7 +1928,7 @@ def classify(
         "counts": {valve: dict(Counter(row[valve] for row in rows)) for valve in valve_names},
         "created": f"{datetime.now():%Y-%m-%d %H:%M:%S}",
     }
-    (out_dir / f"{run_name}_summary.json").write_text(json.dumps(summary, indent=2))
+    (results_dir / f"{run_name}_summary.json").write_text(json.dumps(summary, indent=2))
     print_classification_counts(rows, valve_names, run_name)
     console.print(f"Classifications: {csv_path}")
 

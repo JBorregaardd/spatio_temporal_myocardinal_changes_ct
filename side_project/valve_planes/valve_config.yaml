@@ -21,8 +21,13 @@ train:
   linear_probe: false              # true: only train the classification head on the frozen encoder
   epochs: 100
   lr: 1.0e-4                       # write floats with a dot (1.0e-4); YAML reads 1e-4 as text
-  weight_decay: 0.01
+  weight_decay: 0.05
+  undecay_norm: false              # true: no weight decay on norms, biases, layer scales and the position embedding
   head_dropout: 0.1                # dropout before the classifier in the classification head, against overfitting
+  label_smoothing: 0.0             # 0.1: targets 0.05/0.95 instead of 0/1 (val loss then no longer comparable)
+  drop_path: null                  # stochastic depth of the ViT; null keeps the checkpoint's value (0.2 if unset)
+  layer_decay: null                # e.g. 0.75: learning rate x 0.75 per ViT block towards the input (ViT only)
+  freeze_blocks: 0                 # freeze the patch embedding and the first N ViT blocks (ViT only)
   warmup_epochs: 5
   batch_size: 2
   num_workers: 8

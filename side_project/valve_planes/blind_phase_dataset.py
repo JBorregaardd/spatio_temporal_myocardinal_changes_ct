@@ -52,6 +52,8 @@ def assign_scan_ids(
 def link_blinded(key: list[dict[str, str]], dataset_folder: str, blinded_folder: str) -> int:
     """Symlink each scan and its segmentation under its scan id.
 
+    Rows whose scan is not in ``dataset_folder`` (e.g. CFA-2 scans added by ``add_cfa_scans.py``) are left as they are.
+
     Args:
         key: Rows with the columns in ``KEY_COLUMNS``.
         dataset_folder: Folder with ``<phase>/<id>.nii.gz`` and ``segmentations/<phase>/<id>.heart.nii.gz``.
@@ -65,6 +67,8 @@ def link_blinded(key: list[dict[str, str]], dataset_folder: str, blinded_folder:
     missing = 0
     for row in key:
         image = os.path.join(dataset_folder, row["phase"], f"{row['patient_id']}.nii.gz")
+        if not os.path.isfile(image):
+            continue
         place_scan(os.path.abspath(image), os.path.join(blinded_folder, "images", f"{row['scan_id']}.nii.gz"), False)
         segmentation = os.path.join(dataset_folder, "segmentations", row["phase"], f"{row['patient_id']}.heart.nii.gz")
         if os.path.isfile(segmentation):

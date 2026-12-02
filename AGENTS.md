@@ -15,12 +15,42 @@
     `tasks.py` file.
 * The valve open/closed classifier side project is trained and tested with GloViTa (a separate clone) through
     `uv run side_project/valve_planes/valve.py <command>` (`check`, `smoke`, `train`, `logs`, `runs`, `test`,
-    `errors`, `plots`, `review`, `classify`). `classify --images <ct folder> --segmentations <seg folder>
+    `errors`, `plots`, `review`, `oof`, `classify`). Against overfitting, `train` takes `--label-smoothing`,
+    `--drop-path`, `--weight-decay`, `--undecay-norm`, `--layer-decay` and `--freeze-blocks` (the last two applied
+    by `train_glovita.py`; all default to off in `valve_config.yaml`). `oof <valve>` lets every fold's best model
+    predict its own validation patients and tabulates errors and loss per phase group (CGPS ED/ES, CFA-2 by offset
+    from the patient's ED/ES via `df/cfa/patient_curves.csv`) in `results/runs/<valve>/<run>/oof/`. `classify --images <ct folder> --segmentations <seg folder>
     --run <name> --workers 8` classifies both valves of a new unlabelled dataset in parallel (defaults: `IMAGE_FOLDER`,
     `SEGMENTATION_FOLDER`, `IMAGE_PATTERN`, `SEGMENTATION_PATTERN` in `.env`) and writes
-    `<VALVE_DATA_DIR>/classify/<run>/<run>.csv` with an open/closed column per valve. `review` lists the labelled scans where the model disagrees with `labels.csv`; relabel
+    `side_project/valve_planes/results/classify/<run>/<run>.csv` with an open/closed column per valve (planes and crops
+    stay in `<VALVE_DATA_DIR>/classify/<run>/`; all tables and plots of the side project, also of `test`, `plots` and
+    `review`, go to `side_project/valve_planes/results/`, or `VALVE_RESULTS_DIR`). `review` lists the labelled scans where the model disagrees with `labels.csv`; relabel
     them with `uv run side_project/valve_planes/label_valves.py <planes folder> --only <ids file>`. Settings are in `side_project/valve_planes/valve_config.yaml`, paths in `.env`
     (`VALVE_DATA_DIR`, `GLOVITA_DIR`, optional `VALVE_PLANES_DIR`). See `side_project/valve_planes/REMOTE_TRAINING.md`.
+    `classify --env-prefix CFA` reads `CFA_IMAGE_FOLDER`, `CFA_IMAGE_PATTERN`, `CFA_SEGMENTATION_FOLDER` and
+    `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. The valves over the
+    cardiac cycle of the multiphase CFA-2 scans: `uv run side_project/valve_planes/valve.py classify --env-prefix CFA`
+    (`--limit 60` = 3 patients), then `uv run side_project/valve_planes/valve_cycle.py --n 5` plots per patient the LV
+    and LA volume over the R-R interval (from `cfa/volume_curves.py`) above a strip with the open/closed state of both valves, and
+    a filmstrip of the valve-plane images (en face and long axis A) of every phase with the classification (from
+    `<VALVE_DATA_DIR>/classify/CFA/valve_planes/`; `--no-filmstrip` to skip), and
+    writes `cycle_phases.csv` and `cycle_summary.csv` (valve states per patient, e.g. phases with both valves open) to
+    `side_project/valve_planes/results/classify/CFA/cycle/`. The image noise per phase (SD of HU in the eroded LV and LA
+    blood pool, to check whether ECG dose modulation makes the systolic phases noisier; with the high-res best phase
+    for comparison) is measured with `uv run side_project/valve_planes/phase_noise.py --n 10 --workers 8` (reads the
+    `CFA_*` variables) and saved with a plot in `side_project/valve_planes/results/cfa_noise/`. Whether the classifier
+    follows the size of the heart instead of the valve (shortcut learning) is tested with
+    `uv run side_project/valve_planes/valve_shortcut.py` (after `valve_cycle.py`): every phase gets the window ejection
+    (ED+10% to ES-5%), filling (ES+10% to ED-5%) or transition from the LV volume curve, the accuracy against the
+    expected state per window is computed, and the per-patient correlation and slope of P(open) on the relative LV
+    volume within a window (shortcut: aortic negative, mitral positive) with patient-bootstrap CIs; saved in
+    `side_project/valve_planes/results/classify/CFA/shortcut/`. CFA-2 phases are added to the training data with
+    `uv run side_project/valve_planes/add_cfa_scans.py --n 30 --workers 8` (`--dry-run` first): it draws patients with a
+    volume curve (not in the classify run `CFA`, which stays for evaluation, nor already added), takes the grid phases
+    at ED, ED+5, ED+10, ED-10, ES-5, ES, ES+5 and ES+10, appends them under new blinded ids to `blinded_key.csv`
+    (phase `CFA_<pct>`), links them into `<VALVE_DATA_DIR>/blinded/`, makes their valve planes in the planes folder and
+    writes the ids to `side_project/valve_planes/results/cfa_labelling/cfa_to_label.txt` for `label_valves.py --only`;
+    then export the crops (the patient-level split is redrawn) and retrain.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
@@ -70,6 +100,24 @@
     `Rscript repeated_measures/LMM.R --measurement lvm_average_thickness_mm` (add `--dropouts` to also use the CGPS1
     subjects without follow-up; needs only `nlme`, which comes with R); it prints and saves the change per HT class and sex, the HT and sex interactions and an
     ANCOVA (`CGPS10 ~ CGPS1 + HT * sex + age_c`) as sensitivity analysis in `df/repeated_measures/LMM_<measurement>_*.csv`.
+* The multiphase CFA-2 scans (20 phases 0-95% of the R-R interval plus the scanner's high-res best phase, in `CFA_DIR`
+    in `.env`, default `/storage/DTU-CFA-2_v2`) live in `cfa/`. `uv run cfa/volume_curves.py --workers 8` measures the
+    chamber volumes of every phase from the TotalSegmentator heartchambers_highres segmentations and saves
+    `df/cfa/volume_curves.csv` (one row per scan) and `df/cfa/patient_curves.csv` (EDV/ESV as max/min LV volume, their
+    phases, the EF and the best phase's high-res and interpolated grid LV volume). The point in the R-R interval and the
+    heart rate of scans are read from the series descriptions in a metadata file with `uv run cfa/scan_phases.py`
+    (default: the CGPS10 ED and ES file lists with `META_DATA_FILE`; other scans with `--metadata <csv>
+    --folder NAME=<nifti folder>` or `--filelist NAME=<txt>`), saved in `df/cfa/scan_phases.csv`. Our own conversion of
+    the CGPS10 proxy EF (best phase to ES at ~35% R-R) to the true EF is fitted on CFA-2 with
+    `uv run cfa/ef_calibration.py` (after `volume_curves.py`; optional `--min-ef 50`). The CGPS10 ES scans are timed
+    in ms and follow each patient's systole, so by default (`--es-timing own --es-jitter 5`) the ES volume is taken at
+    each CFA-2 patient's own end-systole shifted by -5/0/+5%; `--es-timing percent` instead uses the CGPS10 ES phase
+    distribution from `scan_phases.py`, unrelated to the patient. It compares the paper's formula with refitted
+    linear, linear + ES phase and EDV/ESV models by grouped cross-validation and saves `performance.csv`,
+    `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
+    `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`, plus `low_ef.csv` for the low-EF exclusion
+    (sensitivity/specificity of each model and of cutoffs on the proxy EF for a true EF below `--ef-threshold`,
+    default 50).
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 
