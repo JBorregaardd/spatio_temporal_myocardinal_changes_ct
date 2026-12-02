@@ -2,13 +2,16 @@
 # This script computes the change in LV wall thickness (CGPS10 - CGPS1, in mm) of single subjects on the mesh.
 # For each subject the CGPS10 wall (surfaces/myocardium.vtk) is rigidly registered onto the CGPS1 wall with ICP, started both from the raw
 # scanner frames and from the long-axis alignment of the two lv17 transforms, keeping the start with the smallest residual. The
-# CGPS10 thickness (surfaces/dist_source.vtk) is then moved onto each CGPS1 endocardial vertex by its nearest registered CGPS10 vertex
-# (no value when that is further than --max-distance-mm away), and the difference is taken per CGPS1 vertex.
+# CGPS10 thickness (surfaces/dist_source.vtk) is then moved onto each CGPS1 endocardial vertex along a straight line through the wall:
+# the vertex's normal, averaged over its neighbours as the pipeline does with its thickness vectors so neighbouring lines do not cross,
+# is followed both into the cavity and out into the wall, up to --max-distance-mm each way. The nearest crossing of the registered
+# CGPS10 endocardium that faces the same way gives the CGPS10 thickness, interpolated over the crossed triangle (no value when there is
+# no crossing), and the difference is taken per CGPS1 vertex.
 # Each subject's difference mesh (delta_mesh.vtk, binary) and registration (registration.json) are saved in
 # <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/<CGPS1 id>_<CGPS10 id>/, and the registration quality of all of them in
 # registration_qc.csv in that run folder. Saved registrations are reused (unless --overwrite) and the difference mesh is only remade
-# for another --max-distance-mm. Without --all only --n random subjects (or --subjects) are processed; the same --n and --seed pick
-# the same subjects in the two bullseye scripts. Subjects run in parallel with --workers.
+# for another --max-distance-mm or matching method (MATCH_METHOD). Without --all only --n random subjects (or --subjects) are
+# processed; the same --n and --seed pick the same subjects in the two bullseye scripts. Subjects run in parallel with --workers.
 # It needs the links table <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv (comparative_analysis/compare.py) and the finished pipeline runs
 # with 0 mm aortic exclusion of both datasets, e.g. output/CGPS1_0mm and output/CGPS10_0mm.
 # e.g. uv run repeated_measures/bullseye/mesh_delta.py --all --workers 8
@@ -49,6 +52,9 @@ DELTA_MESH = "delta_mesh.vtk"
 REGISTRATION_FILE = "registration.json"
 QC_FILE = "registration_qc.csv"
 MAX_DISTANCE_MM = 5.0
+MATCH_METHOD = "normal_line"
+NORMAL_NEIGHBOURS = 20
+NORMAL_ITERATIONS = 5
 ICP_ITERATIONS = 100
 ICP_LANDMARKS = 5000
 
@@ -62,9 +68,10 @@ class Registration:
         start: Start of the ICP that was kept, ``scanner`` or ``lv17``.
         mean_distance_mm: Mean distance of the registered CGPS10 wall vertices to the nearest CGPS1 wall vertex.
         rotation_deg: Rotation angle of ``matrix`` in degrees.
-        matched_fraction: Fraction of CGPS1 endocardial vertices with a CGPS10 vertex within the maximum distance.
-        median_match_mm: Median distance of the CGPS1 endocardial vertices to their nearest CGPS10 vertex.
+        matched_fraction: Fraction of CGPS1 endocardial vertices whose line crosses the CGPS10 endocardium.
+        median_match_mm: Median distance along the line from the matched CGPS1 vertices to the CGPS10 endocardium.
         max_distance_mm: Largest match distance the difference mesh was made with; a different one remakes it.
+        match_method: Matching method the difference mesh was made with; a different one remakes it.
     """
 
     matrix: list[list[float]]
@@ -74,6 +81,7 @@ class Registration:
     matched_fraction: float = np.nan
     median_match_mm: float = np.nan
     max_distance_mm: float = np.nan
+    match_method: str = ""
 
 
 def mesh_points(mesh: vtk.vtkPolyData) -> np.ndarray:
@@ -189,22 +197,181 @@ def register(fixed_dir: Path, moving_dir: Path) -> Registration:
     return Registration(matrix.tolist(), best, distance, rotation_angle_deg(matrix))
 
 
-def transfer_thickness(
-    fixed_points: np.ndarray, moving_points: np.ndarray, moving_values: np.ndarray, max_distance: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Value of the nearest moving vertex at every fixed vertex.
+def oriented_surface(mesh: vtk.vtkPolyData) -> tuple[vtk.vtkPolyData, np.ndarray, np.ndarray]:
+    """Triangulated copy of a closed surface with consistent point and cell normals pointing out of the enclosed cavity.
 
     Args:
-        fixed_points: (N, 3) vertices to transfer the values to.
-        moving_points: (M, 3) registered vertices carrying the values.
-        moving_values: (M,) values of the moving vertices, e.g. wall thickness.
-        max_distance: Fixed vertices further than this from every moving vertex get no value.
+        mesh: Surface mesh; its points and point data are kept.
 
     Returns:
-        (N,) transferred values (NaN where unmatched) and (N,) distances to the nearest moving vertex.
+        The triangulated mesh, its (N, 3) unit point normals and its (C, 3) unit cell normals.
     """
-    distance, nearest = cKDTree(moving_points).query(fixed_points)
-    values = np.where(distance <= max_distance, moving_values[nearest], np.nan)
+    triangles = vtk.vtkTriangleFilter()
+    triangles.SetInputData(mesh)
+    triangles.PassVertsOff()
+    triangles.PassLinesOff()
+    normals = vtk.vtkPolyDataNormals()
+    normals.SetInputConnection(triangles.GetOutputPort())
+    normals.ComputePointNormalsOn()
+    normals.ComputeCellNormalsOn()
+    normals.SplittingOff()
+    normals.ConsistencyOn()
+    normals.AutoOrientNormalsOn()
+    normals.Update()
+    surface = normals.GetOutput()
+    points = mesh_points(surface)
+    centre = points.mean(axis=0)
+    cell_centres = points[vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)].mean(axis=1)
+    point_normals = vtk_to_numpy(surface.GetPointData().GetNormals()).astype(np.float64)
+    cell_normals = vtk_to_numpy(surface.GetCellData().GetNormals()).astype(np.float64)
+    return surface, _outwards(point_normals, points - centre), _outwards(cell_normals, cell_centres - centre)
+
+
+def _outwards(normals: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """Normals flipped when most of them point towards the centre they are offset from (VTK can return point and
+    cell normals of opposite sign)."""
+    return -normals if np.mean(np.sum(normals * offsets, axis=1)) < 0 else normals
+
+
+def smooth_directions(
+    points: np.ndarray, directions: np.ndarray, neighbours: int = NORMAL_NEIGHBOURS, iterations: int = NORMAL_ITERATIONS
+) -> np.ndarray:
+    """Unit directions averaged over the nearest vertices, like the pipeline's smoothing of its thickness vectors.
+
+    Each pass replaces every direction by the mean of the directions of its ``neighbours - 1`` nearest other vertices, so
+    neighbouring lines run almost parallel and do not cross close to the wall.
+
+    Args:
+        points: (N, 3) vertices.
+        directions: (N, 3) directions at the vertices, e.g. the normals.
+        neighbours: Neighbourhood size, the vertex itself included.
+        iterations: Number of passes.
+
+    Returns:
+        (N, 3) smoothed unit directions.
+    """
+    k = min(neighbours, len(points))
+    _, ids = cKDTree(points).query(points, k=k)
+    ids = ids.reshape(len(points), -1)
+    weights = (ids != np.arange(len(points))[:, None]).astype(np.float64)
+    counts = weights.sum(axis=1, keepdims=True)
+    smoothed = directions.astype(np.float64)
+    for _ in range(iterations):
+        mean = np.einsum("nk,nkd->nd", weights, smoothed[ids]) / np.maximum(counts, 1)
+        smoothed = np.where(counts > 0, mean, smoothed)
+    length = np.linalg.norm(smoothed, axis=1, keepdims=True)
+    return np.where(length > 1e-9, smoothed / np.maximum(length, 1e-12), directions)
+
+
+def barycentric_weights(points: np.ndarray, corners: np.ndarray) -> np.ndarray:
+    """Weights of the three corners of each triangle that interpolate to a point on it.
+
+    Args:
+        points: (H, 3) points on the triangles.
+        corners: (H, 3, 3) corner coordinates of each triangle.
+
+    Returns:
+        (H, 3) non-negative weights summing to one (equal weights for a degenerate triangle).
+    """
+    first = corners[:, 0]
+    edge_1, edge_2, offset = corners[:, 1] - first, corners[:, 2] - first, points - first
+    d11 = np.sum(edge_1 * edge_1, axis=1)
+    d12 = np.sum(edge_1 * edge_2, axis=1)
+    d22 = np.sum(edge_2 * edge_2, axis=1)
+    d01 = np.sum(offset * edge_1, axis=1)
+    d02 = np.sum(offset * edge_2, axis=1)
+    denominator = d11 * d22 - d12**2
+    valid = denominator > 1e-12
+    safe = np.where(valid, denominator, 1.0)
+    second = (d22 * d01 - d12 * d02) / safe
+    third = (d11 * d02 - d12 * d01) / safe
+    weights = np.clip(np.stack([1 - second - third, second, third], axis=1), 0, None)
+    weights = np.where(valid[:, None], weights, 1.0)
+    return weights / weights.sum(axis=1, keepdims=True)
+
+
+def line_crossings(
+    surface: vtk.vtkPolyData, cell_normals: np.ndarray, origins: np.ndarray, directions: np.ndarray, max_distance: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Nearest crossing of a surface facing the same way along the line through each origin, in both directions.
+
+    Crossings of surface parts facing the other way (the cavity's opposite side or a wall seen from behind) are ignored.
+
+    Args:
+        surface: Triangulated surface.
+        cell_normals: (C, 3) normals of the surface's triangles, oriented like ``directions``.
+        origins: (N, 3) points the lines go through.
+        directions: (N, 3) unit directions of the lines.
+        max_distance: Largest distance from the origin searched in each direction.
+
+    Returns:
+        (N,) distance from the origin to the crossing, (N, 3) crossing points and (N,) crossed triangle ids; NaN and -1
+        where the line does not cross within ``max_distance``.
+    """
+    locator = vtk.vtkCellLocator()
+    locator.SetDataSet(surface)
+    locator.BuildLocator()
+    distance = np.full(len(origins), np.nan)
+    crossing = np.full((len(origins), 3), np.nan)
+    cells = np.full(len(origins), -1, dtype=np.int64)
+    found_points, found_cells = vtk.vtkPoints(), vtk.vtkIdList()
+    starts = origins - max_distance * directions
+    ends = origins + max_distance * directions
+    for i in range(len(origins)):
+        found_points.Reset()
+        found_cells.Reset()
+        locator.IntersectWithLine(starts[i].tolist(), ends[i].tolist(), 1e-6, found_points, found_cells)
+        count = min(found_points.GetNumberOfPoints(), found_cells.GetNumberOfIds())
+        if count == 0:
+            continue
+        hit_cells = np.array([found_cells.GetId(j) for j in range(count)])
+        facing = cell_normals[hit_cells] @ directions[i] > 0
+        if not facing.any():
+            continue
+        hit_points = np.array([found_points.GetPoint(j) for j in range(count)])[facing]
+        along = np.abs((hit_points - origins[i]) @ directions[i])
+        best = int(np.argmin(along))
+        distance[i] = along[best]
+        crossing[i] = hit_points[best]
+        cells[i] = hit_cells[facing][best]
+    return distance, crossing, cells
+
+
+def transfer_thickness(
+    fixed: vtk.vtkPolyData, moving: vtk.vtkPolyData, max_distance: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Value of the moving surface where a straight line through each fixed vertex crosses it.
+
+    The line follows the fixed vertex's normal averaged over its neighbours (``smooth_directions``), both into the
+    cavity and out into the wall. The nearest crossing of the moving surface facing the same way gives the value,
+    interpolated between the corners of the crossed triangle.
+
+    Args:
+        fixed: Surface whose vertices get the values (CGPS1 endocardium).
+        moving: Registered surface carrying the values as active point scalars (CGPS10 endocardium).
+        max_distance: Largest distance in mm searched along the line in each direction.
+
+    Returns:
+        (N,) transferred values and (N,) distances along the line to the crossing, both NaN where there is none.
+    """
+    _, fixed_normals, _ = oriented_surface(fixed)
+    fixed_points = mesh_points(fixed)
+    if len(fixed_normals) != len(fixed_points):
+        raise ValueError("The normals filter changed the number of vertices of the fixed surface.")
+    directions = smooth_directions(fixed_points, fixed_normals)
+    cleaner = vtk.vtkCleanPolyData()
+    cleaner.SetInputData(moving)
+    cleaner.Update()
+    surface, _, cell_normals = oriented_surface(cleaner.GetOutput())
+    distance, crossing, cells = line_crossings(surface, cell_normals, fixed_points, directions, max_distance)
+    values = np.full(len(fixed_points), np.nan)
+    hit = cells >= 0
+    if hit.any():
+        faces = vtk_to_numpy(surface.GetPolys().GetConnectivityArray()).reshape(-1, 3)
+        moving_values = vtk_to_numpy(surface.GetPointData().GetScalars()).astype(np.float64)
+        corners = faces[cells[hit]]
+        weights = barycentric_weights(crossing[hit], mesh_points(surface)[corners])
+        values[hit] = np.sum(weights * moving_values[corners], axis=1)
     return values, distance
 
 
@@ -239,21 +406,20 @@ def delta_mesh(fixed_dir: Path, moving_dir: Path, registration: Registration, ma
         fixed_dir: Pipeline output folder of the CGPS1 scan.
         moving_dir: Pipeline output folder of the CGPS10 scan.
         registration: Registration of CGPS10 onto CGPS1; its match statistics are filled in.
-        max_distance: Largest distance in mm between a CGPS1 vertex and the CGPS10 vertex it takes its value from.
+        max_distance: Largest distance in mm searched along each CGPS1 vertex's line in each direction.
 
     Returns:
-        The CGPS1 mesh with the point arrays ``thickness_CGPS1``, ``thickness_CGPS10``, ``match_distance_mm`` and
-        the active scalars ``delta_mm`` (CGPS10 - CGPS1, NaN where unmatched).
+        The CGPS1 mesh with the point arrays ``thickness_CGPS1``, ``thickness_CGPS10``, ``match_distance_mm`` (along the
+        line) and the active scalars ``delta_mm`` (CGPS10 - CGPS1); the last three are NaN where unmatched.
     """
     fixed = utils.read_vtk_mesh(str(fixed_dir / THICKNESS_MESH))
-    moving = utils.read_vtk_mesh(str(moving_dir / THICKNESS_MESH))
+    moving = transformed_mesh(utils.read_vtk_mesh(str(moving_dir / THICKNESS_MESH)), np.array(registration.matrix))
     fixed_values = vtk_to_numpy(fixed.GetPointData().GetScalars()).astype(np.float64)
-    moving_values = vtk_to_numpy(moving.GetPointData().GetScalars()).astype(np.float64)
-    moving_points = apply_matrix(np.array(registration.matrix), mesh_points(moving))
-    moved_values, distance = transfer_thickness(mesh_points(fixed), moving_points, moving_values, max_distance)
+    moved_values, distance = transfer_thickness(fixed, moving, max_distance)
     delta = moved_values - fixed_values
+    matched = np.isfinite(distance)
     registration.matched_fraction = float(np.isfinite(delta).mean())
-    registration.median_match_mm = float(np.median(distance))
+    registration.median_match_mm = float(np.median(distance[matched])) if matched.any() else np.nan
     arrays = {
         "thickness_CGPS1": fixed_values,
         "thickness_CGPS10": moved_values,
@@ -278,7 +444,7 @@ def process_subject(fixed_dir: Path, moving_dir: Path, work_dir: Path, max_dista
     """Register and compute the difference mesh of one subject, reusing saved results where possible.
 
     A saved registration is reused unless ``overwrite``; the difference mesh is remade when it is missing or was made
-    with another ``max_distance``.
+    with another ``max_distance`` or matching method.
 
     Args:
         fixed_dir: Pipeline output folder of the CGPS1 scan.
@@ -293,7 +459,10 @@ def process_subject(fixed_dir: Path, moving_dir: Path, work_dir: Path, max_dista
     mesh_path = work_dir / DELTA_MESH
     registration_path = work_dir / REGISTRATION_FILE
     saved = None if overwrite or not registration_path.is_file() else json.loads(registration_path.read_text())
-    if saved is not None and mesh_path.is_file() and saved.get("max_distance_mm") == max_distance:
+    current = (
+        saved is not None and saved.get("max_distance_mm") == max_distance and saved.get("match_method") == MATCH_METHOD
+    )
+    if current and mesh_path.is_file():
         registration = Registration(**saved)
     else:
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -301,8 +470,10 @@ def process_subject(fixed_dir: Path, moving_dir: Path, work_dir: Path, max_dista
             registration = register(fixed_dir, moving_dir)
         else:
             saved.pop("max_distance_mm", None)
+            saved.pop("match_method", None)
             registration = Registration(**saved)
         registration.max_distance_mm = max_distance
+        registration.match_method = MATCH_METHOD
         write_binary_mesh(delta_mesh(fixed_dir, moving_dir, registration, max_distance), mesh_path)
         registration_path.write_text(json.dumps(asdict(registration), indent=2))
     summary = asdict(registration)
@@ -426,7 +597,7 @@ def parse_args() -> argparse.Namespace:
         "--max-distance-mm",
         type=float,
         default=MAX_DISTANCE_MM,
-        help="Largest distance between matched CGPS1 and CGPS10 vertices.",
+        help="Largest distance searched along each CGPS1 vertex's line, in each direction.",
     )
     parser.add_argument("--overwrite", action="store_true", help="Also redo the registration of saved subjects.")
     return parser.parse_args()

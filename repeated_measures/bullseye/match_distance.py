@@ -1,11 +1,12 @@
 #################################################################################################################################################
-# This script measures, per AHA segment, how far the CGPS1 endocardial vertices had to reach for their CGPS10 partner when the wall
-# thickness was moved between the examinations by mesh_delta.py. A large match distance means the endocardium moved (e.g. the
-# wall grew into the cavity) or the registration is off there, so the thickness change of that area is unreliable or missing.
+# This script measures, per AHA segment, how far the CGPS1 endocardial vertices had to reach along their line through the wall to the
+# registered CGPS10 endocardium when the wall thickness was moved between the examinations by mesh_delta.py. A large match distance
+# means the endocardium moved (e.g. the wall grew into the cavity) or the registration is off there, so the thickness change of that
+# area is unreliable or missing.
 # Every vertex of each subject's delta_mesh.vtk gets the AHA segment of its nearest point on the CGPS1 surfaces/myocardium_17.vtk (the rule
 # of the pipeline's thickness per segment; -1 is outside the 17-segment model). Per subject and segment it counts the vertices, the median
-# and 95th percentile match distance, the share above --threshold-mm and the share without a match (no CGPS10 vertex within the maximum
-# distance used by mesh_delta.py, so no change).
+# and 95th percentile match distance (of the matched vertices), the share above --threshold-mm and the share without a match (the line
+# does not cross the CGPS10 endocardium within the maximum distance used by mesh_delta.py, so no change).
 # It uses every subject listed in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/registration_qc.csv, so run mesh_delta.py
 # first. The per-subject table is saved in that run folder, and the per-segment summary over subjects and its bullseye figure in
 # <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
@@ -67,7 +68,8 @@ def segment_match_distance(
     """Match distance statistics per segment of one subject.
 
     Args:
-        distance: (N,) distance in mm of each CGPS1 vertex to its nearest registered CGPS10 vertex.
+        distance: (N,) distance in mm along each CGPS1 vertex's line to the registered CGPS10 endocardium (NaN when
+            unmatched).
         matched: (N,) whether the vertex got a CGPS10 thickness.
         segments: (N,) AHA segment of each vertex.
         threshold: Distance in mm above which a match counts as far.

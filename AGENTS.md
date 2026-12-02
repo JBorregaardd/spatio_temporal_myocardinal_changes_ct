@@ -41,7 +41,9 @@
     `statistics_patient_summary.csv`. The change per subject on the mesh itself is made in three steps in
     `repeated_measures/bullseye/`, which share `--n 20 --seed 0` (the same random subjects), `--subjects`, `--all` and
     `--workers`: `uv run repeated_measures/bullseye/mesh_delta.py --all --workers 8` registers CGPS10 rigidly onto
-    CGPS1 with ICP, moves the CGPS10 thickness to the nearest CGPS1 endocardial vertex and saves each subject's
+    CGPS1 with ICP, moves the CGPS10 thickness to every CGPS1 endocardial vertex along a straight line through the wall
+    (the vertex normal averaged over its neighbours, as the pipeline's thickness vectors, followed inwards and outwards
+    up to `--max-distance-mm` to the nearest crossing of the CGPS10 endocardium facing the same way) and saves each subject's
     difference mesh and the registration QC in `output/CGPS1_CGPS10_mesh_delta_0mm/` (needs the links table and both
     datasets' `output/<dataset>_0mm/<id>/` pipeline folders); `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
     projects the raw difference meshes into the CGPS1 bullseye and plots them (`--keep-nifti` keeps the projection's
@@ -59,8 +61,8 @@
     are grey) of the smoothed mesh change and of a quarter percentile change are made with
     `uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8`
     (after `bullseye_smooth_delta.py --all --fwhm-mm 10` and `bullseye_quarter_distribution.py --all`; needs
-    `CGPS1_HT.csv` and the patient summaries). How far the CGPS1 vertices had to reach for their CGPS10
-    partner per AHA segment (share above a threshold and share unmatched, over the subjects processed so far) is
+    `CGPS1_HT.csv` and the patient summaries). How far the CGPS1 vertices had to reach along their line to the CGPS10
+    endocardium per AHA segment (share above a threshold and share unmatched, over the subjects processed so far) is
     summarised with `uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3`. The mesh change is checked
     against the registration-free segment method (change of each scan's own segment medians; Bland-Altman, correlation
     and mean difference per segment) with `uv run repeated_measures/bullseye/compare_segment_methods.py`. A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
