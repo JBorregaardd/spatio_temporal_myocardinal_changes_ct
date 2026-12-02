@@ -3,9 +3,10 @@
 # 100 * (CGPS10 - CGPS1) / CGPS1 in %. Dividing by a very thin CGPS1 wall blows the percentage up, and a failed thickness ray of the
 # pipeline gives a thickness of 0, so vertices thinner than the limit at either examination are left out of the % maps.
 # For every subject with a difference mesh (listed in registration_qc.csv of mesh_delta.py) the matched vertices (thickness at both
-# examinations) are counted per AHA segment (nearest point of the CGPS1 surfaces/myocardium_17.vtk; -1 is outside the model), with how
-# many of them are thinner than each candidate limit (--limits-mm) at CGPS1, at CGPS10 and at either (those would be left out).
-# A random sample of --sample matched vertices per subject is pooled to show the thickness distribution close to 0 and how far the
+# examinations) are counted per AHA segment (nearest point of the CGPS1 surfaces/myocardium_17.vtk), with how many of them are thinner
+# than each candidate limit (--limits-mm) at CGPS1, at CGPS10 and at either (those would be left out). Only the wall segments 1-16 of
+# the bullseye are used; the apex (17, left out of the bullseye) and the vertices outside the AHA model (-1) are not counted.
+# A random sample of --sample matched wall vertices per subject is pooled to show the thickness distribution close to 0 and how far the
 # relative change spreads as the CGPS1 wall gets thinner.
 # The per-subject table is saved in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/, the summary per limit (share of vertices
 # left out, the worst segment, the largest relative changes that are kept) and its figure in
@@ -30,7 +31,8 @@ import pandas as pd  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from bullseye_mesh_delta import FIGURE_FOLDER, MIN_THICKNESS_MM  # noqa: E402
-from match_distance import OUTSIDE_SEGMENT, SEGMENT_MESH, vertex_segments  # noqa: E402
+from bullseye_segment_delta import WALL_SEGMENTS  # noqa: E402
+from match_distance import SEGMENT_MESH, vertex_segments  # noqa: E402
 from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
     DELTA_MESH,
@@ -54,21 +56,26 @@ CHANGE_BIN_MM = 0.25
 CHANGE_MAX_MM = 10.0
 
 
+def matched_wall(cgps1: np.ndarray, cgps10: np.ndarray, segments: np.ndarray) -> np.ndarray:
+    """Vertices with a thickness at both examinations in the wall segments 1-16 (not the apex nor outside the model)."""
+    return np.isfinite(cgps1) & np.isfinite(cgps10) & np.isin(segments, WALL_SEGMENTS)
+
+
 def thin_counts(cgps1: np.ndarray, cgps10: np.ndarray, segments: np.ndarray, limits: list[float]) -> pd.DataFrame:
-    """Matched vertices per segment and how many of them are thinner than each limit.
+    """Matched wall vertices per segment and how many of them are thinner than each limit.
 
     Args:
         cgps1: (N,) thickness in mm at CGPS1.
         cgps10: (N,) thickness in mm at CGPS10, NaN where unmatched.
-        segments: (N,) AHA segment of each vertex.
+        segments: (N,) AHA segment of each vertex; only the wall segments 1-16 are counted.
         limits: Candidate minimum thicknesses in mm.
 
     Returns:
-        One row per segment and limit with ``segment``, ``limit_mm``, ``n_matched``, ``n_thin_CGPS1``,
+        One row per wall segment and limit with ``segment``, ``limit_mm``, ``n_matched``, ``n_thin_CGPS1``,
         ``n_thin_CGPS10`` and ``n_removed`` (thinner at either examination).
     """
-    matched = np.isfinite(cgps1) & np.isfinite(cgps10)
-    cgps1, cgps10, segments = cgps1[matched], cgps10[matched], segments[matched]
+    used = matched_wall(cgps1, cgps10, segments)
+    cgps1, cgps10, segments = cgps1[used], cgps10[used], segments[used]
     rows = []
     for segment in np.unique(segments):
         in_segment = segments == segment
@@ -89,11 +96,11 @@ def thin_counts(cgps1: np.ndarray, cgps10: np.ndarray, segments: np.ndarray, lim
 
 
 def check_task(cgps1: str, cgps10: str, run_folder: Path, cgps1_folder: Path, limits: list[float], sample: int) -> dict:
-    """Thin-wall counts per segment and a random sample of matched vertices of one subject.
+    """Thin-wall counts per segment and a random sample of matched wall vertices of one subject.
 
     Returns:
         ``CGPS1``, ``CGPS10``, ``table`` (``thin_counts`` with the ids) and ``sample``: (S, 2) thickness at CGPS1 and
-        CGPS10 of up to ``sample`` matched vertices.
+        CGPS10 of up to ``sample`` matched vertices of the wall segments 1-16.
     """
     mesh = utils.read_vtk_mesh(str(run_folder / f"{cgps1}_{cgps10}" / DELTA_MESH))
     thickness1 = point_array(mesh, "thickness_CGPS1")
@@ -102,7 +109,7 @@ def check_task(cgps1: str, cgps10: str, run_folder: Path, cgps1_folder: Path, li
     table = thin_counts(thickness1, thickness10, segments, limits)
     table.insert(0, "CGPS10", cgps10)
     table.insert(0, "CGPS1", cgps1)
-    matched = np.flatnonzero(np.isfinite(thickness1) & np.isfinite(thickness10))
+    matched = np.flatnonzero(matched_wall(thickness1, thickness10, segments))
     chosen = np.random.default_rng(0).choice(matched, size=min(sample, len(matched)), replace=False)
     return {
         "CGPS1": cgps1,
@@ -140,7 +147,7 @@ def limit_summary(table: pd.DataFrame, sample: np.ndarray, limits: list[float]) 
     """
     per_subject = table.groupby(["CGPS1", "CGPS10", "limit_mm"])[["n_removed", "n_matched"]].sum()
     removed = (100 * per_subject["n_removed"] / per_subject["n_matched"]).groupby("limit_mm")
-    by_segment = segment_removed(table[table["segment"] != OUTSIDE_SEGMENT])
+    by_segment = segment_removed(table)
     change = np.abs(relative_change(sample))
     rows = []
     for limit in limits:
@@ -207,7 +214,7 @@ def check_figure(table: pd.DataFrame, sample: np.ndarray, limits: list[float], n
         xticks=range(len(removed.columns)),
         xticklabels=[f"{limit:g}" for limit in removed.columns],
         yticks=range(len(removed.index)),
-        yticklabels=["outside" if segment == OUTSIDE_SEGMENT else segment for segment in removed.index],
+        yticklabels=removed.index,
         xlabel="Minimum thickness (mm)",
         ylabel="AHA segment",
         title="Matched vertices left out (%, mean over subjects)",
