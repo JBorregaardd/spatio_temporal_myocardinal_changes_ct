@@ -274,6 +274,38 @@ It writes `oof_by_phase.csv` and `oof_predictions.csv` (worst scan first) to
 (`--force` predicts again). It needs the `splits.json` the run was trained on, and warns if the file is newer than the
 run.
 
+### Where the model looks
+
+```bash
+uv run side_project/valve_planes/valve.py attention mitral                  # after oof
+uv run side_project/valve_planes/valve.py attention mitral --n 10 --nifti   # more scans, and NIfTI for 3D Slicer
+uv run side_project/valve_planes/valve.py attention mitral --scans 0123,0456 --baseline blur
+```
+
+`attention` makes attribution maps to check that the model uses the valve and not a shortcut such as the size of
+the chambers. Each scan is explained by the fold model that did not train on it (test scans by fold 0). By
+default it takes `--n` random correct closed scans, `--n` random correct open scans and the `--n` errors with the
+highest loss from the `oof` table. Three maps are made per scan:
+
+* occlusion: the drop in the predicted class probability when a 16³ cube (`--patch`, `--stride`) is filled with the
+  crop mean. With `--baseline blur` the cube is filled with a blurred copy instead, which removes only fine detail
+  such as the leaflets.
+* rollout: attention rollout.
+* gradient: gradient-weighted attention (Chefer et al.).
+
+Rollout and gradient work only for the ViT. For the CNN encoder only occlusion is made.
+
+Outputs, in `results/runs/<valve>/<run folder name>/attention/`:
+
+* `scans/<id>.png`: the maps over the en-face and long-axis planes.
+* `mean_maps.png`: the mean map per predicted class. All crops share one orientation, so the maps can be averaged.
+* `attention_summary.csv`: per map, the share of the attribution within `--slab-mm` of the valve plane and within
+  `--radius-mm` of the valve axis, the enrichment over a uniform map (1 = no preference), and the offset of its
+  centre of mass from the valve centre.
+
+The maps are saved in `maps/`, and with `--nifti` also as NIfTI. Occlusion takes about a thousand forward passes
+per scan, so `--method rollout --method gradient` alone is much faster.
+
 Results land in `~/image_classification/experiments/generic_3d_dataset/<timestamp>_nnfoundationencoder_.../`, with one
 folder per fold (`0/` … `4/`) holding `metrics.json` (per epoch), `final_val_metrics.json` (the best checkpoint on that
 fold's validation patients), `checkpoints/` and the full `resolved_config.json`. `checkpoints/` holds only `best.pt`

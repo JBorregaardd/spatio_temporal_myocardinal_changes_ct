@@ -15,11 +15,16 @@
     `tasks.py` file.
 * The valve open/closed classifier side project is trained and tested with GloViTa (a separate clone) through
     `uv run side_project/valve_planes/valve.py <command>` (`check`, `smoke`, `train`, `logs`, `runs`, `test`,
-    `errors`, `plots`, `review`, `oof`, `classify`). Against overfitting, `train` takes `--label-smoothing`,
+    `errors`, `plots`, `review`, `oof`, `attention`, `classify`). Against overfitting, `train` takes `--label-smoothing`,
     `--drop-path`, `--weight-decay`, `--undecay-norm`, `--layer-decay` and `--freeze-blocks` (the last two applied
     by `train_glovita.py`; all default to off in `valve_config.yaml`). `oof <valve>` lets every fold's best model
     predict its own validation patients and tabulates errors and loss per phase group (CGPS ED/ES, CFA-2 by offset
-    from the patient's ED/ES via `df/cfa/patient_curves.csv`) in `results/runs/<valve>/<run>/oof/`. `classify --images <ct folder> --segmentations <seg folder>
+    from the patient's ED/ES via `df/cfa/patient_curves.csv`) in `results/runs/<valve>/<run>/oof/`.
+    `attention <valve>` (after `oof`; or `--scans <ids>`) checks where the model looks with attribution maps made by
+    `valve_attention.py` in GloViTa's Python. The maps are occlusion sensitivity, attention rollout and
+    gradient-weighted attention, each from the scan's out-of-fold model. It writes per-scan overlays on the en-face
+    and long-axis planes, the mean map per class and the attribution share at the valve (`attention_summary.csv`;
+    `--nifti` for 3D Slicer) to `results/runs/<valve>/<run>/attention/`. `classify --images <ct folder> --segmentations <seg folder>
     --run <name> --workers 8` classifies both valves of a new unlabelled dataset in parallel (defaults: `IMAGE_FOLDER`,
     `SEGMENTATION_FOLDER`, `IMAGE_PATTERN`, `SEGMENTATION_PATTERN` in `.env`) and writes
     `side_project/valve_planes/results/classify/<run>/<run>.csv` with an open/closed column per valve (planes and crops

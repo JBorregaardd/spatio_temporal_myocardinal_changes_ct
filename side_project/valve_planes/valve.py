@@ -20,6 +20,7 @@ never re-synced away and an active conda environment does not matter. Examples:
     uv run side_project/valve_planes/valve.py plots mitral
     uv run side_project/valve_planes/valve.py review mitral        # scans where the model and labels.csv disagree
     uv run side_project/valve_planes/valve.py oof mitral           # loss and errors per phase, out of fold
+    uv run side_project/valve_planes/valve.py attention mitral     # where the fold models look (after oof)
     uv run side_project/valve_planes/valve.py classify --images <ct folder> --segmentations <seg folder> \
         --run CGPS10_ED                         # both valves of a new dataset; IMAGE_FOLDER etc. from .env by default
 """
@@ -29,6 +30,7 @@ import csv
 import json
 import math
 import os
+import random
 import re
 import shlex
 import statistics
@@ -1519,6 +1521,186 @@ def oof(
         "classes present in the group."
     )
     console.print(f"Tables: {out_dir / 'oof_by_phase.csv'}\n        {out_dir / 'oof_predictions.csv'} (worst first)")
+
+
+ATTENTION_METHODS = ("occlusion", "rollout", "gradient")
+
+
+def choose_attention_scans(rows: list[dict[str, Any]], n: int, seed: int) -> list[dict[str, Any]]:
+    """Choose scans for the attention maps from the out-of-fold predictions.
+
+    Args:
+        rows: Rows of ``oof_predictions.csv`` with ``case_id``, ``fold``, ``label`` and ``pred``, and ``loss`` for
+            the errors.
+        n: Random correctly classified closed and open scans, and errors with the highest loss, each.
+        seed: Seed of the random choice.
+
+    Returns:
+        The chosen rows: closed, then open, then errors.
+    """
+    rng = random.Random(seed)
+    chosen = []
+    for label in (0, 1):
+        correct = sorted(
+            (row for row in rows if row["label"] == label and row["pred"] == label), key=lambda row: row["case_id"]
+        )
+        chosen += rng.sample(correct, min(n, len(correct)))
+    wrong = sorted((row for row in rows if row["label"] != row["pred"]), key=lambda row: -float(row["loss"]))
+    return chosen + wrong[:n]
+
+
+def fold_of_scans(splits: list[dict[str, list[str]]], scans: list[str]) -> dict[str, str]:
+    """The fold whose model did not train on each scan: the fold that validates it, else fold 0 for test scans.
+
+    Args:
+        splits: Output of ``read_splits``.
+        scans: Scan ids.
+
+    Returns:
+        Scan id to fold folder name.
+    """
+    validated_by = {scan: str(fold) for fold, split in enumerate(splits) for scan in split.get("val", [])}
+    return {scan: validated_by.get(scan, "0") for scan in scans}
+
+
+def read_scan_ids(value: str) -> list[str]:
+    """Scan ids from a comma-separated list or a text file with one id per line.
+
+    Args:
+        value: The list or the file path.
+
+    Returns:
+        The ids.
+    """
+    path = Path(value)
+    text = path.read_text() if path.is_file() else value.replace(",", "\n")
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def scan_title(scan: str, key: dict[str, dict[str, str]]) -> str:
+    """Scan id with patient and phase from the blinded key, when known.
+
+    Args:
+        scan: Scan id.
+        key: Output of ``load_blinded_key``, or empty.
+
+    Returns:
+        E.g. ``"V0123 P045 ED"``.
+    """
+    info = key.get(scan, {})
+    return " ".join(part for part in (scan, info.get("patient_id"), info.get("phase")) if part)
+
+
+def print_attention_summary(path: Path, valve: str, methods: list[str]) -> None:
+    """Print the median attribution statistics per method for the correct and the wrong scans.
+
+    Args:
+        path: ``attention_summary.csv`` of ``valve_attention.py``.
+        valve: Valve name.
+        methods: Methods that were computed.
+    """
+    with open(path, newline="") as file:
+        rows = list(csv.DictReader(file))
+    columns = ("valve_share", "valve_enrichment", "slab_enrichment", "com_offset_mm")
+    table = Table(
+        "method", "scans", "share at valve", "valve enrichment", "slab enrichment", "centre offset (mm)",
+        title=f"{valve}: attribution at the valve (enrichment 1 = no preference)",
+    )  # fmt: skip
+    for method in methods:
+        for name, members in (
+            ("correct", [row for row in rows if row["label"] == row["pred"]]),
+            ("wrong", [row for row in rows if row["label"] != row["pred"]]),
+        ):
+            values = [
+                [float(row[f"{method}_{column}"]) for row in members if row.get(f"{method}_{column}") not in ("", None)]
+                for column in columns
+            ]
+            if not values[0]:
+                continue
+            table.add_row(
+                f"{method} ({name})", str(len(values[0])), *(f"{statistics.median(value):.2f}" for value in values)
+            )
+    console.print(table)
+    console.print("Medians over the scans. Valve: within the slab and the radius around the valve axis.")
+
+
+@app.command()
+def attention(
+    valve: Valve = typer.Argument(..., help="Valve of the run."),
+    run: Optional[str] = typer.Option(None, help="Run folder name or a unique part of it; default: the latest run."),
+    n: int = typer.Option(4, min=1, help="Correct closed, correct open and wrong scans each (from the oof table)."),
+    scans: Optional[str] = typer.Option(None, help="Scan ids (comma-separated or a file) instead of choosing them."),
+    methods: list[str] = typer.Option(list(ATTENTION_METHODS), "--method", help="occlusion, rollout and/or gradient."),
+    patch: int = typer.Option(16, min=2, help="Edge of the occluding cube in voxels (0.5 mm)."),
+    stride: int = typer.Option(8, min=1, help="Step between occluding cubes in voxels."),
+    baseline: str = typer.Option("mean", help="Occlusion fill: mean (crop mean) or blur (removes only fine detail)."),
+    slab_mm: float = typer.Option(4.0, help="Half thickness of the slab around the valve plane for the statistics."),
+    radius_mm: float = typer.Option(15.0, help="Radius around the valve axis within the slab that counts as valve."),
+    nifti: bool = typer.Option(False, help="Also save the crop and the maps as NIfTI for viewing in 3D Slicer."),
+    batch_size: int = typer.Option(INFER_BATCH_SIZE, min=1, help="Occluded crops per forward pass."),
+    seed: int = typer.Option(0, help="Seed of the random choice of correct scans."),
+) -> None:
+    """Attribution maps: where in the crop the fold models look, to check they use the valve and not a shortcut.
+
+    Each scan is explained by the fold model that did not train on it (out of fold; test scans by fold 0), with
+    occlusion sensitivity, attention rollout and gradient-weighted attention. Per scan a figure with the maps over the
+    en-face and long-axis planes, a table with the share of the attribution at the valve, and the mean map per class
+    are written to ``results/runs/<valve>/<run>/attention/``. Without ``--scans`` the scans are chosen from the
+    ``oof`` table, so run ``valve.py oof`` first.
+    """
+    unknown = sorted(set(methods) - set(ATTENTION_METHODS))
+    if unknown or baseline not in ("mean", "blur"):
+        console.print(f"[red]Unknown method {unknown} or baseline {baseline!r}.[/red]")
+        raise typer.Exit(1)
+    paths = load_paths()
+    selected = select_experiment(paths, valve.value, run)
+    crops_dir = paths.crops(valve.value)
+    require(crops_dir / "splits.json", "Export the crops first (export_crops.py).")
+    labels = json.loads((crops_dir / "labels.json").read_text())
+    results_dir = run_results_dir(paths.results_dir, selected)
+    if scans is None:
+        oof_csv = results_dir / "oof" / "oof_predictions.csv"
+        require(oof_csv, f"Run `valve.py oof {valve.value}` first, or pass --scans.")
+        with open(oof_csv, newline="") as file:
+            oof_rows = [{**row, "label": int(row["label"]), "pred": int(row["pred"])} for row in csv.DictReader(file)]
+        folds = {row["case_id"]: row["fold"] for row in choose_attention_scans(oof_rows, n, seed)}
+    else:
+        ids = read_scan_ids(scans)
+        missing = [scan for scan in ids if scan not in labels]
+        if missing:
+            console.print(f"[red]No labelled crop for {', '.join(missing)}.[/red]")
+            raise typer.Exit(1)
+        folds = fold_of_scans(read_splits(crops_dir), ids)
+    available = {fold_run.path.name for fold_run in selected.trained_folds}
+    absent = sorted({fold for fold in folds.values() if fold not in available})
+    if absent:
+        console.print(f"[red]Fold(s) {', '.join(absent)} of {selected.name} have no best checkpoint.[/red]")
+        raise typer.Exit(1)
+
+    key = load_blinded_key(paths) if (paths.data_dir / "blinded_key.csv").exists() else {}
+    dataset_dir = paths.data_dir / "attention" / valve.value
+    write_review_dataset(dataset_dir, crops_dir, {scan: labels[scan] for scan in folds})
+    out_dir = run_results_dir(paths.results_dir, selected) / "attention"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "run_dir": str(selected.path), "dataset_dir": str(dataset_dir), "methods": methods, "patch": patch,
+        "stride": stride, "baseline": baseline, "batch_size": batch_size, "slab_mm": slab_mm, "radius_mm": radius_mm,
+        "voxel_mm": 0.5, "nifti": nifti, "title": f"{valve.value}, run {selected.short_name}",
+        "scans": [
+            {"case_id": scan, "fold": fold, "label": labels[scan], "title": scan_title(scan, key)}
+            for scan, fold in folds.items()
+        ],
+    }  # fmt: skip
+    manifest_path = out_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    console.print(f"Run: {selected.name}\nMaps of {len(folds)} {valve.value} scans: {', '.join(methods)}")
+    command = [str(paths.python), str(HERE / "valve_attention.py"), str(manifest_path), str(out_dir)]
+    if launch(command, paths.glovita_dir, None):
+        raise typer.Exit(1)
+
+    print_attention_summary(out_dir / "attention_summary.csv", valve.value, methods)
+    console.print(f"Figures: {out_dir / 'scans'}\n         {out_dir / 'mean_maps.png'}")
+    console.print(f"Table:   {out_dir / 'attention_summary.csv'}")
 
 
 def input_folder(value: Optional[str], env_name: str, option: str) -> Path:
