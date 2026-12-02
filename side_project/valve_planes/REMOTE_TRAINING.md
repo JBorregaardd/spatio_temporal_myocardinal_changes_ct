@@ -303,7 +303,9 @@ Outputs, in `results/runs/<valve>/<run folder name>/attention/`:
   `--radius-mm` of the valve axis, the enrichment over a uniform map (1 = no preference), and the offset of its
   centre of mass from the valve centre.
 
-The maps are saved in `maps/`, and with `--nifti` also as NIfTI. Occlusion takes about a thousand forward passes
+Each map is drawn stretched between its 1st and 99.5th percentile, so a constant floor (as in rollout) does not hide
+its structure; `--replot` redraws the figures from the saved maps without the model. The maps are saved in `maps/`,
+and with `--nifti` also as NIfTI. Occlusion takes about a thousand forward passes
 per scan, so `--method rollout --method gradient` alone is much faster.
 
 Results land in `~/image_classification/experiments/generic_3d_dataset/<timestamp>_nnfoundationencoder_.../`, with one

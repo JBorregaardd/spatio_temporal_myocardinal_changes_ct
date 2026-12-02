@@ -127,6 +127,7 @@ def test_attention_maps_record_every_block_and_restore_fused_attention() -> None
         assert heat.shape == (8, 8, 8)
         assert np.isfinite(heat).all()
     assert all(block.fused_attn for block in model.eva)
+    assert maps["gradient"].std() > 0.1 * abs(maps["gradient"].mean())
     assert va.primus_grid(model, (8, 8, 8)) == (2, 2, 2)
 
 
@@ -155,3 +156,27 @@ def test_fold_of_scans_uses_the_validating_fold(tmp_path: Path) -> None:
     ids_file.write_text("a\n\nb\n")
     assert valve.read_scan_ids(str(ids_file)) == ["a", "b"]
     assert valve.read_scan_ids("a, b") == ["a", "b"]
+
+
+def test_display_scale_removes_a_constant_floor() -> None:
+    volume = np.full((10, 10, 10), 1.0)
+    volume[5, 5, 5] = 1.001
+    stretched = va.display_scale(volume, low=1, high=100)
+    assert stretched[0, 0, 0] == 0
+    assert stretched[5, 5, 5] == pytest.approx(1)
+    assert not va.display_scale(np.ones((4, 4, 4))).any()
+
+
+def test_replot_redraws_the_figures_from_the_saved_maps(tmp_path: Path) -> None:
+    (tmp_path / "maps").mkdir()
+    (tmp_path / "scans").mkdir()
+    (tmp_path / "manifest.json").write_text('{"slab_mm": 4.0, "voxel_mm": 0.5, "title": "test"}')
+    (tmp_path / "attention_summary.csv").write_text(
+        "case_id,fold,label,pred,p_open,title\na,0,closed,closed,0.1,a\nb,1,open,closed,0.4,b\n"
+    )
+    for case_id in ("a", "b"):
+        maps = {method: np.random.rand(16, 16, 16).astype(np.float16) for method in va.METHODS}
+        np.savez(tmp_path / "maps" / f"{case_id}.npz", image=np.random.rand(16, 16, 16).astype(np.float16), **maps)
+    va.replot(tmp_path)
+    assert {path.name for path in (tmp_path / "scans").iterdir()} == {"a.png", "b.png"}
+    assert (tmp_path / "mean_maps.png").exists()

@@ -9,7 +9,9 @@ Three maps are made per scan, each on the 96³ crop grid (axes u, v and the flow
                as identity, multiplied through the network; averaged over the output tokens because the model
                mean-pools them
     gradient   gradient-weighted attention relevance (Chefer et al. 2021): like rollout, but every attention map is
-               weighted by its gradient of the predicted class logit, so the map is class specific
+               weighted by its gradient of the predicted class logit, so the map is class specific; the identity
+               the relevance starts from is subtracted, as it would give every token the same 1/N under mean
+               pooling (with a class token it falls on the class token and drops out by itself)
 
 The token maps (12³) are upsampled to the crop. Every map is summarised by the share of its (positive) attribution
 within ``slab_mm`` of the valve plane and within ``radius_mm`` of the valve axis in that slab (the valve itself), and
@@ -21,6 +23,9 @@ It runs with GloViTa's Python, from the GloViTa clone, on the manifest written b
     cd ~/image_classification
     .venv/bin/python ~/spatio_temporal_myocardinal_changes_ct/side_project/valve_planes/valve_attention.py \
         <manifest.json> <output folder>
+
+``--replot <output folder>`` redraws the figures from the saved maps without the model (any Python with numpy,
+matplotlib and torch).
 """
 from __future__ import annotations
 
@@ -303,9 +308,11 @@ def attention_maps(model: torch.nn.Module, image: torch.Tensor, target: int) -> 
         attentions = [attention[0] for attention in recorder.attentions]
         weighted = [recorder.weighted[index][0] for index in range(len(attentions))]
         recorder.clear()
+    relevance = gradient_relevance(iter(weighted))
+    relevance -= torch.eye(relevance.shape[0], device=relevance.device)
     maps = {
         "rollout": token_map(attention_rollout(iter(attentions)), grid, shape),
-        "gradient": token_map(gradient_relevance(iter(weighted)), grid, shape),
+        "gradient": token_map(relevance, grid, shape),
     }
     model.zero_grad(set_to_none=True)
     return maps
@@ -403,10 +410,42 @@ def load_fold(run_dir: Path, fold: str, dataset_dir: Path, device: torch.device)
     return model, test_loader.dataset
 
 
+def display_scale(volume: np.ndarray, low: float = 1.0, high: float = 99.5) -> np.ndarray:
+    """Stretch a map to [0, 1] between two of its percentiles, so a constant floor does not hide its structure.
+
+    Args:
+        volume: Map of the crop shape.
+        low: Percentile shown as 0 (and transparent).
+        high: Percentile shown as 1.
+
+    Returns:
+        The stretched map; zeros if the map is constant.
+    """
+    bottom, top = np.percentile(volume, [low, high])
+    if top <= bottom:
+        return np.zeros_like(volume, dtype=np.float32)
+    return np.clip((volume - bottom) / (top - bottom), 0, 1).astype(np.float32)
+
+
+def draw_overlay(axis: Any, plane: np.ndarray, heat: np.ndarray, limits: np.ndarray) -> None:
+    """Draw a grey plane with a stretched map over it, more opaque where the map is high.
+
+    Args:
+        axis: Matplotlib axis.
+        plane: Image plane.
+        heat: Map plane from ``display_scale``, in [0, 1].
+        limits: Grey value limits of the image.
+    """
+    axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
+    axis.imshow(heat, cmap="inferno", vmin=0, vmax=1, alpha=0.6 * np.sqrt(heat), origin="lower")
+
+
 def overlay_figure(
     image: np.ndarray, maps: dict[str, np.ndarray], title: str, path: Path, slab_mm: float, voxel_mm: float
 ) -> None:
     """Plot the crop and every map over it on the three centre planes.
+
+    Each map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
 
     Args:
         image: Crop (u, v, n).
@@ -430,12 +469,10 @@ def overlay_figure(
         axes[0, column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
         axes[0, column].set_title(name, fontsize=9)
     for row, (method, attribution) in enumerate(maps.items(), start=1):
-        positive = np.clip(attribution, 0, None)
-        top = float(positive.max()) or 1.0
-        for column, (plane, heat) in enumerate(zip(planes, centre_planes(positive))):
+        stretched = display_scale(np.clip(attribution, 0, None))
+        for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
             axis = axes[row, column]
-            axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-            axis.imshow(heat, cmap="inferno", vmin=0, vmax=top, alpha=0.55 * (heat / top) ** 0.5, origin="lower")
+            draw_overlay(axis, plane, heat, limits)
             if column:
                 for offset in (-1, 1):
                     axis.axhline(centre + offset * slab_mm / voxel_mm, color="cyan", lw=0.6, ls="--")
@@ -454,6 +491,8 @@ def mean_figure(
     images: dict[int, list[np.ndarray]], maps: dict[int, dict[str, list[np.ndarray]]], path: Path, title: str
 ) -> None:
     """Plot the mean crop and the mean normalised map per class on the three centre planes.
+
+    Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
 
     Args:
         images: Class to its crops.
@@ -479,12 +518,11 @@ def mean_figure(
             axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
             axis.set_title(f"{LABEL_NAMES[label]} (n={len(images[label])}): {name}", fontsize=8)
         for row, method in enumerate(methods, start=1):
-            mean_map = np.mean(maps[label][method], axis=0)
-            top = float(mean_map.max()) or 1.0
-            for column, (plane, heat) in enumerate(zip(planes, centre_planes(mean_map))):
-                axis = axes[row, 3 * block + column]
-                axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-                axis.imshow(heat, cmap="inferno", vmin=0, vmax=top, alpha=0.55 * (heat / top) ** 0.5, origin="lower")
+            if not maps[label].get(method):
+                continue
+            stretched = display_scale(np.mean(maps[label][method], axis=0))
+            for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
+                draw_overlay(axes[row, 3 * block + column], plane, heat, limits)
             axes[row, 0].set_ylabel(method)
     for axis in axes.flat:
         axis.set_xticks([])
@@ -508,6 +546,54 @@ def save_nifti(volume: np.ndarray, path: Path, voxel_mm: float) -> None:
     image = sitk.GetImageFromArray(np.ascontiguousarray(volume.transpose(2, 1, 0).astype(np.float32)))
     image.SetSpacing((voxel_mm,) * 3)
     sitk.WriteImage(image, str(path))
+
+
+def add_class_map(
+    class_maps: dict[int, dict[str, list[np.ndarray]]], target: int, method: str, attribution: Any
+) -> None:
+    """Add a map, normalised to a positive sum of 1, to the maps of its predicted class for ``mean_figure``.
+
+    Args:
+        class_maps: Class to method to its maps.
+        target: Predicted class.
+        method: Method name.
+        attribution: Map of the crop shape.
+    """
+    positive = np.clip(np.asarray(attribution, dtype=np.float32), 0, None)
+    if positive.sum() > 0:
+        class_maps[target][method].append(positive / positive.sum())
+
+
+def scan_figure_title(row: dict[str, Any]) -> str:
+    """Title of a scan's figure from its row of ``attention_summary.csv``."""
+    correct = "correct" if row["label"] == row["pred"] else "WRONG"
+    return f"{row['title']}: label {row['label']}, P(open) {float(row['p_open']):.2f} ({correct}), fold {row['fold']}"
+
+
+def replot(out_dir: Path) -> None:
+    """Redraw all figures from the saved maps (``maps/*.npz``) without running the model again.
+
+    Args:
+        out_dir: Output folder of an earlier run, with ``manifest.json``, ``attention_summary.csv`` and ``maps/``.
+    """
+    manifest = json.loads((out_dir / "manifest.json").read_text())
+    codes = {name: code for code, name in LABEL_NAMES.items()}
+    with open(out_dir / "attention_summary.csv", newline="") as file:
+        rows = list(csv.DictReader(file))
+    images: dict[int, list[np.ndarray]] = defaultdict(list)
+    class_maps: dict[int, dict[str, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        saved = np.load(out_dir / "maps" / f"{row['case_id']}.npz")
+        crop = saved["image"].astype(np.float32)
+        maps = {method: saved[method].astype(np.float32) for method in METHODS if method in saved.files}
+        target = codes[row["pred"]]
+        images[target].append(crop)
+        for method, attribution in maps.items():
+            add_class_map(class_maps, target, method, attribution)
+        figure_path = out_dir / "scans" / f"{row['case_id']}.png"
+        overlay_figure(crop, maps, scan_figure_title(row), figure_path, manifest["slab_mm"], manifest["voxel_mm"])
+    mean_figure(images, class_maps, out_dir / "mean_maps.png", f"{manifest['title']}: mean map per predicted class")
+    print(f"Redrew {len(rows)} scan figures and the mean maps in {out_dir}", flush=True)
 
 
 def main(manifest_path: Path, out_dir: Path) -> None:
@@ -566,16 +652,13 @@ def main(manifest_path: Path, out_dir: Path) -> None:
             for method, attribution in maps.items():
                 stats = map_statistics(attribution, regions, voxel_mm)
                 row.update({f"{method}_{name}": round(value, 4) for name, value in stats.items()})
-                positive = np.clip(attribution, 0, None)
-                if positive.sum() > 0:
-                    class_maps[target][method].append(positive / positive.sum())
+                add_class_map(class_maps, target, method, attribution)
             rows.append(row)
             images[target].append(crop)
 
             correct = "correct" if row["label"] == row["pred"] else "WRONG"
-            title = f"{scan['title']}: label {row['label']}, P(open) {p_open:.2f} ({correct}), fold {fold}"
             figure_path = out_dir / "scans" / f"{scan['case_id']}.png"
-            overlay_figure(crop, maps, title, figure_path, manifest["slab_mm"], voxel_mm)
+            overlay_figure(crop, maps, scan_figure_title(row), figure_path, manifest["slab_mm"], voxel_mm)
             np.savez_compressed(
                 out_dir / "maps" / f"{scan['case_id']}.npz",
                 image=crop.astype(np.float16), **{method: value.astype(np.float16) for method, value in maps.items()},
@@ -601,6 +684,9 @@ def main(manifest_path: Path, out_dir: Path) -> None:
 if __name__ == "__main__":
     import sys
 
-    if len(sys.argv) != 3:
+    if len(sys.argv) == 3 and sys.argv[1] == "--replot":
+        replot(Path(sys.argv[2]))
+    elif len(sys.argv) == 3:
+        main(Path(sys.argv[1]), Path(sys.argv[2]))
+    else:
         sys.exit(__doc__)
-    main(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -1639,6 +1639,7 @@ def attention(
     nifti: bool = typer.Option(False, help="Also save the crop and the maps as NIfTI for viewing in 3D Slicer."),
     batch_size: int = typer.Option(INFER_BATCH_SIZE, min=1, help="Occluded crops per forward pass."),
     seed: int = typer.Option(0, help="Seed of the random choice of correct scans."),
+    replot: bool = typer.Option(False, help="Only redraw the figures of the last attention run from its saved maps."),
 ) -> None:
     """Attribution maps: where in the crop the fold models look, to check they use the valve and not a shortcut.
 
@@ -1654,10 +1655,16 @@ def attention(
         raise typer.Exit(1)
     paths = load_paths()
     selected = select_experiment(paths, valve.value, run)
+    results_dir = run_results_dir(paths.results_dir, selected)
+    if replot:
+        out_dir = results_dir / "attention"
+        require(out_dir / "attention_summary.csv", f"Run `valve.py attention {valve.value}` first.")
+        if launch([sys.executable, str(HERE / "valve_attention.py"), "--replot", str(out_dir)], HERE, None):
+            raise typer.Exit(1)
+        return
     crops_dir = paths.crops(valve.value)
     require(crops_dir / "splits.json", "Export the crops first (export_crops.py).")
     labels = json.loads((crops_dir / "labels.json").read_text())
-    results_dir = run_results_dir(paths.results_dir, selected)
     if scans is None:
         oof_csv = results_dir / "oof" / "oof_predictions.csv"
         require(oof_csv, f"Run `valve.py oof {valve.value}` first, or pass --scans.")

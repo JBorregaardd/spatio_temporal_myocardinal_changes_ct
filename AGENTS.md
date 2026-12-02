@@ -24,7 +24,8 @@
     `valve_attention.py` in GloViTa's Python. The maps are occlusion sensitivity, attention rollout and
     gradient-weighted attention, each from the scan's out-of-fold model. It writes per-scan overlays on the en-face
     and long-axis planes, the mean map per class and the attribution share at the valve (`attention_summary.csv`;
-    `--nifti` for 3D Slicer) to `results/runs/<valve>/<run>/attention/`. `classify --images <ct folder> --segmentations <seg folder>
+    `--nifti` for 3D Slicer; `--replot` only redraws the figures from the saved maps) to
+    `results/runs/<valve>/<run>/attention/`. `classify --images <ct folder> --segmentations <seg folder>
     --run <name> --workers 8` classifies both valves of a new unlabelled dataset in parallel (defaults: `IMAGE_FOLDER`,
     `SEGMENTATION_FOLDER`, `IMAGE_PATTERN`, `SEGMENTATION_PATTERN` in `.env`) and writes
     `side_project/valve_planes/results/classify/<run>/<run>.csv` with an open/closed column per valve (planes and crops
