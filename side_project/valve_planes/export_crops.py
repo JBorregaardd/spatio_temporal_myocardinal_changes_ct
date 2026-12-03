@@ -23,6 +23,8 @@ import json
 import logging
 import os
 import random
+from collections.abc import Callable
+from typing import Any
 
 import blosc2
 import numpy as np
@@ -318,6 +320,27 @@ def prepare_inference_scan(
         return None
     except Exception as error:
         return f"{type(error).__name__}: {error}"
+
+
+def run_marked(running_folder: str, function: Callable[..., str | None], scan_id: str, *args: Any) -> str | None:
+    """Call ``function(scan_id, *args)`` with a marker file ``<running_folder>/<scan_id>`` while it runs.
+
+    A marker left behind after a worker process died names a scan that was running at the time.
+
+    Args:
+        running_folder: Folder of the marker files.
+        function: Worker function, e.g. ``prepare_inference_scan``.
+        scan_id: Scan id, the first argument of ``function``.
+        *args: Further arguments of ``function``.
+
+    Returns:
+        What ``function`` returns.
+    """
+    marker = os.path.join(running_folder, scan_id)
+    open(marker, "w").close()
+    result = function(scan_id, *args)
+    os.remove(marker)
+    return result
 
 
 def main(
