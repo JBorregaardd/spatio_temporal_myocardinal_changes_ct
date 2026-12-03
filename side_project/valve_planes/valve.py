@@ -1780,9 +1780,7 @@ def run_crop_pool(
     shutil.rmtree(running_dir, ignore_errors=True)
     running_dir.mkdir(parents=True)
     unfinished = []
-    with ProcessPoolExecutor(
-        max_workers=workers, initializer=single_threaded_worker, max_tasks_per_child=SCANS_PER_WORKER
-    ) as pool:
+    with ProcessPoolExecutor(max_workers=workers, initializer=single_threaded_worker) as pool:
         futures = {
             pool.submit(run_marked, str(running_dir), prepare_inference_scan, *args): scan
             for scan, args in arguments.items()
@@ -1811,7 +1809,9 @@ def export_inference_crops(
     """Locate the valve planes and export the crops of the valves for unlabelled scans, in parallel processes.
 
     Each worker handles one scan: it reads the CT once, locates both valves and writes the crop of every valve.
-    Scans whose crops all exist are skipped. When a worker process dies (out of memory or a crash in a library), the
+    Scans whose crops all exist are skipped. The scans go to a new pool in batches of ``SCANS_PER_WORKER`` per
+    worker, so the workers are replaced regularly and memory they leak is freed (``max_tasks_per_child`` would do
+    this, but makes the pool hang in Python 3.12). When a worker process dies (out of memory or a crash in a library), the
     scans that were running are retried one at a time in their own process and the rest in a new pool; a scan that
     still kills its process counts as failed. Failures are written to ``<results_dir>/failed.csv``.
 
@@ -1856,21 +1856,24 @@ def export_inference_crops(
         else:
             running_dir = out_dir / "running"
             pending = arguments
+            batch_size = workers * SCANS_PER_WORKER
             while pending:
-                unfinished, suspects = run_crop_pool(pending, workers, running_dir, finish)
+                batch = dict(list(pending.items())[:batch_size])
+                rest = dict(list(pending.items())[batch_size:])
+                unfinished, suspects = run_crop_pool(batch, workers, running_dir, finish)
                 if unfinished and not suspects:
                     for scan in unfinished:
                         finish(scan, "the worker pool broke before the scan was started")
-                    break
+                    unfinished = []
                 if suspects:
                     progress.console.print(
                         f"[yellow]A worker process died (out of memory?) while preparing {', '.join(suspects)}; "
                         "retrying them one at a time.[/yellow]"
                     )
                 for scan in suspects:
-                    if run_crop_pool({scan: pending[scan]}, 1, running_dir, finish)[0]:
+                    if run_crop_pool({scan: batch[scan]}, 1, running_dir, finish)[0]:
                         finish(scan, "the worker process died (out of memory or a crash in a library)")
-                pending = {scan: pending[scan] for scan in unfinished if scan not in suspects}
+                pending = {scan: batch[scan] for scan in unfinished if scan not in suspects} | rest
     if failed:
         failed_dir = results_dir or out_dir
         failed_dir.mkdir(parents=True, exist_ok=True)
