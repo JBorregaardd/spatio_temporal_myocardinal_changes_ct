@@ -42,6 +42,7 @@ import torch
 import torch.nn.functional as F
 
 METHODS = ("occlusion", "rollout", "gradient")
+PLOTTED_METHODS = ("occlusion", "gradient")
 PLANES = ("en face (u, v)", "long axis A (u, n)", "long axis B (v, n)")
 LABEL_NAMES = {0: "closed", 1: "open"}
 
@@ -440,10 +441,8 @@ def draw_overlay(axis: Any, plane: np.ndarray, heat: np.ndarray, limits: np.ndar
     axis.imshow(heat, cmap="inferno", vmin=0, vmax=1, alpha=0.6 * np.sqrt(heat), origin="lower")
 
 
-def overlay_figure(
-    image: np.ndarray, maps: dict[str, np.ndarray], title: str, path: Path, slab_mm: float, voxel_mm: float
-) -> None:
-    """Plot the crop and every map over it on the three centre planes.
+def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], title: str, path: Path) -> None:
+    """Plot the crop and the maps of ``PLOTTED_METHODS`` over it on the three centre planes.
 
     Each map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
 
@@ -452,30 +451,24 @@ def overlay_figure(
         maps: Method to map of the crop shape.
         title: Figure title.
         path: PNG to write.
-        slab_mm: Half thickness of the valve slab, drawn on the long-axis planes.
-        voxel_mm: Voxel size in mm.
     """
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    maps = {method: maps[method] for method in PLOTTED_METHODS if method in maps}
     rows = 1 + len(maps)
     fig, axes = plt.subplots(rows, 3, figsize=(9, 3 * rows), squeeze=False)
     planes = centre_planes(image)
     limits = np.percentile(image, [1, 99])
-    centre = image.shape[2] / 2
     for column, (plane, name) in enumerate(zip(planes, PLANES)):
         axes[0, column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
         axes[0, column].set_title(name, fontsize=9)
     for row, (method, attribution) in enumerate(maps.items(), start=1):
         stretched = display_scale(np.clip(attribution, 0, None))
         for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
-            axis = axes[row, column]
-            draw_overlay(axis, plane, heat, limits)
-            if column:
-                for offset in (-1, 1):
-                    axis.axhline(centre + offset * slab_mm / voxel_mm, color="cyan", lw=0.6, ls="--")
+            draw_overlay(axes[row, column], plane, heat, limits)
         axes[row, 0].set_ylabel(method)
     for axis in axes.flat:
         axis.set_xticks([])
@@ -490,7 +483,7 @@ def overlay_figure(
 def mean_figure(
     images: dict[int, list[np.ndarray]], maps: dict[int, dict[str, list[np.ndarray]]], path: Path, title: str
 ) -> None:
-    """Plot the mean crop and the mean normalised map per class on the three centre planes.
+    """Plot the mean crop and the mean normalised map of ``PLOTTED_METHODS`` per class on the three centre planes.
 
     Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
 
@@ -506,7 +499,7 @@ def mean_figure(
     import matplotlib.pyplot as plt
 
     classes = sorted(images)
-    methods = [method for method in METHODS if any(maps[label].get(method) for label in classes)]
+    methods = [method for method in PLOTTED_METHODS if any(maps[label].get(method) for label in classes)]
     shape = (1 + len(methods), 3 * len(classes))
     fig, axes = plt.subplots(*shape, figsize=(3 * shape[1], 3 * shape[0]), squeeze=False)
     for block, label in enumerate(classes):
@@ -591,7 +584,7 @@ def replot(out_dir: Path) -> None:
         for method, attribution in maps.items():
             add_class_map(class_maps, target, method, attribution)
         figure_path = out_dir / "scans" / f"{row['case_id']}.png"
-        overlay_figure(crop, maps, scan_figure_title(row), figure_path, manifest["slab_mm"], manifest["voxel_mm"])
+        overlay_figure(crop, maps, scan_figure_title(row), figure_path)
     mean_figure(images, class_maps, out_dir / "mean_maps.png", f"{manifest['title']}: mean map per predicted class")
     print(f"Redrew {len(rows)} scan figures and the mean maps in {out_dir}", flush=True)
 
@@ -658,7 +651,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
 
             correct = "correct" if row["label"] == row["pred"] else "WRONG"
             figure_path = out_dir / "scans" / f"{scan['case_id']}.png"
-            overlay_figure(crop, maps, scan_figure_title(row), figure_path, manifest["slab_mm"], voxel_mm)
+            overlay_figure(crop, maps, scan_figure_title(row), figure_path)
             np.savez_compressed(
                 out_dir / "maps" / f"{scan['case_id']}.npz",
                 image=crop.astype(np.float16), **{method: value.astype(np.float16) for method, value in maps.items()},

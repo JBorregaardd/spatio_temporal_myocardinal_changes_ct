@@ -1750,6 +1750,53 @@ def write_inference_dataset(dataset_dir: Path, scan_ids: list[str]) -> None:
     (dataset_dir / "splits.json").write_text(json.dumps({"train": scan_ids, "val": scan_ids, "test": scan_ids}))
 
 
+def run_crop_pool(
+    arguments: dict[str, tuple[Any, ...]],
+    workers: int,
+    running_dir: Path,
+    finish: Callable[[str, Optional[str]], None],
+) -> tuple[list[str], list[str]]:
+    """Prepare scans with ``prepare_inference_scan`` in a process pool, until done or until a worker process dies.
+
+    A worker killed by the system (e.g. out of memory) or by a crash in a library breaks the whole pool; the scans it
+    held are found from the marker files of ``run_marked``.
+
+    Args:
+        arguments: Scan id to the arguments of ``prepare_inference_scan``.
+        workers: Number of worker processes.
+        running_dir: Folder for the marker files of the running scans; emptied first.
+        finish: Called with the scan id and the error, or ``None``, of every scan that was finished.
+
+    Returns:
+        The scans left unfinished because the pool broke, and those of them that were running when it broke (one of
+        which killed it); both empty if the pool finished.
+    """
+    import shutil
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
+
+    from export_crops import prepare_inference_scan, run_marked, single_threaded_worker
+
+    shutil.rmtree(running_dir, ignore_errors=True)
+    running_dir.mkdir(parents=True)
+    unfinished = []
+    with ProcessPoolExecutor(max_workers=workers, initializer=single_threaded_worker) as pool:
+        futures = {
+            pool.submit(run_marked, str(running_dir), prepare_inference_scan, *args): scan
+            for scan, args in arguments.items()
+        }
+        for future in as_completed(futures):
+            try:
+                error = future.result()
+            except BrokenProcessPool:
+                unfinished.append(futures[future])
+                continue
+            finish(futures[future], error)
+    running = {path.name for path in running_dir.iterdir()}
+    shutil.rmtree(running_dir, ignore_errors=True)
+    return sorted(unfinished), sorted(running & set(unfinished))
+
+
 def export_inference_crops(
     scans: dict[str, str],
     segmentation_folder: Path,
@@ -1762,7 +1809,11 @@ def export_inference_crops(
     """Locate the valve planes and export the crops of the valves for unlabelled scans, in parallel processes.
 
     Each worker handles one scan: it reads the CT once, locates both valves and writes the crop of every valve.
-    Scans whose crops all exist are skipped. Failures are written to ``<results_dir>/failed.csv``.
+    Scans whose crops all exist are skipped. The scans go to a new pool in batches of ``SCANS_PER_WORKER`` per
+    worker, so the workers are replaced regularly and memory they leak is freed (``max_tasks_per_child`` would do
+    this, but makes the pool hang in Python 3.12). When a worker process dies (out of memory or a crash in a library), the
+    scans that were running are retried one at a time in their own process and the rest in a new pool; a scan that
+    still kills its process counts as failed. Failures are written to ``<results_dir>/failed.csv``.
 
     Args:
         scans: Scan id to CT path.
@@ -1776,11 +1827,9 @@ def export_inference_crops(
     Returns:
         Valve name to the sorted scan ids with a crop of that valve.
     """
-    from concurrent.futures import ProcessPoolExecutor, as_completed
-
     from rich.progress import Progress
 
-    from export_crops import prepare_inference_scan, single_threaded_worker
+    from export_crops import prepare_inference_scan
 
     planes_dir, crops_root = out_dir / "valve_planes", out_dir / "crops"
 
@@ -1805,12 +1854,26 @@ def export_inference_crops(
             for scan, args in arguments.items():
                 finish(scan, prepare_inference_scan(*args))
         else:
-            with ProcessPoolExecutor(
-                max_workers=workers, initializer=single_threaded_worker, max_tasks_per_child=SCANS_PER_WORKER
-            ) as pool:
-                futures = {pool.submit(prepare_inference_scan, *args): scan for scan, args in arguments.items()}
-                for future in as_completed(futures):
-                    finish(futures[future], future.result())
+            running_dir = out_dir / "running"
+            pending = arguments
+            batch_size = workers * SCANS_PER_WORKER
+            while pending:
+                batch = dict(list(pending.items())[:batch_size])
+                rest = dict(list(pending.items())[batch_size:])
+                unfinished, suspects = run_crop_pool(batch, workers, running_dir, finish)
+                if unfinished and not suspects:
+                    for scan in unfinished:
+                        finish(scan, "the worker pool broke before the scan was started")
+                    unfinished = []
+                if suspects:
+                    progress.console.print(
+                        f"[yellow]A worker process died (out of memory?) while preparing {', '.join(suspects)}; "
+                        "retrying them one at a time.[/yellow]"
+                    )
+                for scan in suspects:
+                    if run_crop_pool({scan: batch[scan]}, 1, running_dir, finish)[0]:
+                        finish(scan, "the worker process died (out of memory or a crash in a library)")
+                pending = {scan: batch[scan] for scan in unfinished if scan not in suspects} | rest
     if failed:
         failed_dir = results_dir or out_dir
         failed_dir.mkdir(parents=True, exist_ok=True)
