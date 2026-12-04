@@ -81,7 +81,17 @@
     (the vertex normal averaged over its neighbours, as the pipeline's thickness vectors, followed inwards and outwards
     up to `--max-distance-mm` to the nearest crossing of the CGPS10 endocardium facing the same way) and saves each subject's
     difference mesh and the registration QC in `output/CGPS1_CGPS10_mesh_delta_0mm/` (needs the links table and both
-    datasets' `output/<dataset>_0mm/<id>/` pipeline folders); `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
+    datasets' `output/<dataset>_0mm/<id>/` pipeline folders). With `--match deformable` (and `--stiffness-mm 4`)
+    mesh_delta.py instead matches anatomically corresponding points when the two walls differ in length or shape: it
+    reuses the rigid ICP of the normal_line run, deforms CGPS10 onto CGPS1 with a multichannel demons registration of
+    the signed distance maps of the LV cavity, left atrium and aorta (not the myocardium) and starts each line search
+    from the deformed vertex; results and the deformation QC (LV cavity Dice before and after, deformation size,
+    smallest Jacobian) go to `output/CGPS1_CGPS10_mesh_delta_deformable_0mm/`. It needs `CGPS1_SEGMENTATION_FOLDER`,
+    `CGPS1_SEGMENTATION_PATTERN`, `CGPS10_SEGMENTATION_FOLDER` and `CGPS10_SEGMENTATION_PATTERN` in `.env` (see
+    `.env.example`). `bullseye_mesh_delta.py`, `bullseye_smooth_delta.py`, `bullseye_group_mean.py`,
+    `compare_segment_methods.py`, `diagnose_segment_bias.py`, `match_distance.py`, `check_min_thickness.py` and
+    `myocardium_length.py` take the same `--match deformable` to read that run; their figures and tables get the suffix
+    `_deformable`. `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
     projects the raw relative change of the difference meshes, 100 * (CGPS10 - CGPS1) / CGPS1 in %, into the CGPS1
     bullseye and plots it (vertices thinner than `MIN_THICKNESS_MM` at either examination have no value;
     `--keep-nifti` keeps the projection's NIfTI images); `uv run repeated_measures/bullseye/bullseye_smooth_delta.py

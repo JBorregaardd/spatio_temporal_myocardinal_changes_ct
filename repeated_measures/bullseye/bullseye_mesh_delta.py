@@ -37,10 +37,13 @@ from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
     DELTA_MESH,
     TRANSFORM_FILE,
+    MATCH_METHOD,
+    add_match_argument,
     add_subject_arguments,
     pair_list,
     point_array,
     run_subjects,
+    match_suffix,
     setup_subjects,
     with_arrays,
     write_binary_mesh,
@@ -331,14 +334,16 @@ def colour_limit(polar: dict[str, dict[str, np.ndarray]], vmax: float | None) ->
 
 
 def figure_name(args: argparse.Namespace) -> str:
-    """Name part of a figure for the chosen subjects."""
-    return "subjects" if args.subjects else f"random{args.n}_seed{args.seed}"
+    """Name part of a figure for the chosen subjects, with the suffix of a matching method other than normal_line."""
+    chosen = "subjects" if args.subjects else f"random{args.n}_seed{args.seed}"
+    return chosen + match_suffix(getattr(args, "match", MATCH_METHOD))
 
 
 def parse_args() -> argparse.Namespace:
     """Command line arguments."""
     parser = argparse.ArgumentParser(description="Bullseyes of the per-subject CGPS10 - CGPS1 difference meshes.")
     add_subject_arguments(parser)
+    add_match_argument(parser)
     parser.add_argument("--vmax", type=float, help="Colour scale limit in %% (default: 98th percentile of |change|).")
     parser.add_argument("--keep-nifti", action="store_true", help="Keep the projection's NIfTI images, e.g. for 3D.")
     parser.add_argument("--overwrite", action="store_true", help="Project again even if the bullseye is saved.")

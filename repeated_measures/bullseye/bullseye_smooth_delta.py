@@ -15,6 +15,7 @@
 # first --compare of them, are saved in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye. With --all every subject is smoothed.
 # It needs the difference meshes in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/, so run mesh_delta.py first.
 # e.g. uv run repeated_measures/bullseye/bullseye_smooth_delta.py --fwhm-mm 0 5 10 15 --n 20 --seed 0 --workers 4
+#      uv run repeated_measures/bullseye/bullseye_smooth_delta.py --match deformable --all --fwhm-mm 10 --workers 8
 #################################################################################################################################################
 
 import argparse
@@ -53,6 +54,7 @@ from bullseye_mesh_delta import (  # noqa: E402
     percent_mesh,
 )
 from mesh_delta import (  # noqa: E402
+    add_match_argument,
     add_subject_arguments,
     mesh_points,
     pair_list,
@@ -252,6 +254,7 @@ def parse_args() -> argparse.Namespace:
     """Command line arguments."""
     parser = argparse.ArgumentParser(description="Bullseyes of the per-subject change after smoothing on the mesh.")
     add_subject_arguments(parser)
+    add_match_argument(parser)
     parser.add_argument("--fwhm-mm", type=float, nargs="+", default=FWHM_MM, help="Kernel widths; 0 is no smoothing.")
     parser.add_argument("--compare", type=int, default=N_COMPARE, help="Subjects in the side-by-side figure.")
     parser.add_argument("--vmax", type=float, help="Colour scale limit in %% (default: 98th percentile of |change|).")

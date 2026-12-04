@@ -16,6 +16,7 @@
 # The figures, the quarter group table, the group maps (npz) and the number of subjects per group are saved in
 # <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
 # e.g. uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8
+#      uv run repeated_measures/bullseye/bullseye_group_mean.py --match deformable --workers 8  (maps of mesh_delta.py --match deformable)
 #################################################################################################################################################
 
 import argparse
@@ -46,7 +47,14 @@ from bullseye_segment_delta import HT_TITLES, PANELS  # noqa: E402
 from bullseye_smooth_delta import polar_name  # noqa: E402
 from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
-from mesh_delta import AORTA_EXCLUSION_MM, RUN_NAME, pair_list, run_subjects  # noqa: E402
+from mesh_delta import (  # noqa: E402
+    AORTA_EXCLUSION_MM,
+    add_match_argument,
+    match_run_folder,
+    match_suffix,
+    pair_list,
+    run_subjects,
+)
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import DATASETS, LINKS_FILE, PATIENT_SUMMARY, SEX_TITLES, read_ids  # noqa: E402
 
@@ -176,13 +184,15 @@ def parse_args() -> argparse.Namespace:
         "--quarter-vmax", type=float, help="Quarter map colour limit in mm (default: 99th percentile of |value|)."
     )
     parser.add_argument("--workers", type=int, default=1, help="Number of subjects read in parallel.")
+    add_match_argument(parser)
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
     root, _ = load_environment()
-    mesh_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    mesh_folder = match_run_folder(root, args.match)
+    suffix = match_suffix(args.match)
     quarter_folder = Path(run_output_dir(root, QUARTER_RUN_NAME, AORTA_EXCLUSION_MM))
     links = read_ids(Path(root) / "df" / LINKS_FILE, list(DATASETS))
     ht = read_ids(Path(root) / HT_FOLDER / HT_FILE, ["patient_id"])
@@ -239,13 +249,13 @@ if __name__ == "__main__":
     radius_edges = np.linspace(0, 1, GROUP_RADII + 1)
     smoothing = "no smoothing" if args.fwhm_mm == 0 else f"Gaussian FWHM {args.fwhm_mm:g} mm on the mesh"
     figures = {
-        f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm": group_figure(
+        f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm{suffix}": group_figure(
             mesh_maps,
             mesh_counts,
             lambda ax, values, norm, title: draw_image(ax, theta_edges, radius_edges, values, norm, title),
             vmax,
             f"Change in wall thickness (%), (CGPS10 − CGPS1) / CGPS1, mean/median of the subjects' changes, mesh "
-            f"method ({smoothing}; grey = data in < {100 * args.coverage:g}% of the group)",
+            f"method, {args.match} matching ({smoothing}; grey = data in < {100 * args.coverage:g}% of the group)",
         ),
         f"{FIGURE_NAME}_quarter_P{args.percentile}": group_figure(
             quarter_maps,
@@ -262,7 +272,7 @@ if __name__ == "__main__":
         print(f"Figure saved to: {figure_folder / figure_stem}.png")
 
     np.savez_compressed(
-        figure_folder / f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm.npz",
+        figure_folder / f"{FIGURE_NAME}_mesh_pct_fwhm{args.fwhm_mm:g}mm{suffix}.npz",
         theta_edges=theta_edges,
         radius_edges=radius_edges,
         **{f"{title}|{key}": values for title, summary in mesh_maps.items() for key, values in summary.items()},
@@ -281,5 +291,5 @@ if __name__ == "__main__":
         for quarter in range(QUARTERS)
     ]
     pd.DataFrame(quarter_rows).to_csv(figure_folder / f"{FIGURE_NAME}_quarter_P{args.percentile}.csv", index=False)
-    pd.DataFrame(rows).to_csv(figure_folder / f"{FIGURE_NAME}_counts.csv", index=False)
+    pd.DataFrame(rows).to_csv(figure_folder / f"{FIGURE_NAME}_counts{suffix}.csv", index=False)
     print(f"Group maps, quarter table and counts saved in: {figure_folder}")

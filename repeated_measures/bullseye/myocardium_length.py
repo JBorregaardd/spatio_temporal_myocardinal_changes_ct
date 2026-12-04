@@ -18,6 +18,7 @@
 # in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye/myocardium_length.png.
 # e.g. uv run repeated_measures/bullseye/myocardium_length.py --workers 8
 #      uv run repeated_measures/bullseye/myocardium_length.py --fwhm-mm 10 --rim 0.9 --workers 8
+#      uv run repeated_measures/bullseye/myocardium_length.py --match deformable --workers 8  (rim of the deformable maps)
 #################################################################################################################################################
 
 import argparse
@@ -48,10 +49,12 @@ from bullseye_smooth_delta import polar_name  # noqa: E402
 from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
 from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
-    RUN_NAME,
     TRANSFORM_FILE,
+    add_match_argument,
     apply_matrix,
     available_subjects,
+    match_run_folder,
+    match_suffix,
     pair_list,
     run_subjects,
     transform_matrix,
@@ -281,7 +284,9 @@ def scatter_by_ht(ax: plt.Axes, table: pd.DataFrame, x: str, y: str) -> None:
     ax.legend(loc="lower right", fontsize=8, frameon=False)
 
 
-def length_figure(table: pd.DataFrame, groups: dict[str, pd.DataFrame], rim: float, fwhm_mm: float) -> plt.Figure:
+def length_figure(
+    table: pd.DataFrame, groups: dict[str, pd.DataFrame], rim: float, fwhm_mm: float, match: str
+) -> plt.Figure:
     """Bullseye length at both examinations, its change per group, and the change against the rim and R-R changes.
 
     Args:
@@ -289,6 +294,7 @@ def length_figure(table: pd.DataFrame, groups: dict[str, pd.DataFrame], rim: flo
         groups: Group name to its subjects, from ``subject_groups``.
         rim: Smallest normalised radius that counts as rim.
         fwhm_mm: Smoothing of the mesh maps the rim change comes from.
+        match: Matching method of the mesh maps.
 
     Returns:
         The figure.
@@ -319,7 +325,7 @@ def length_figure(table: pd.DataFrame, groups: dict[str, pd.DataFrame], rim: flo
     ax.set(
         xlabel="Change in the length of the bullseye wall, CGPS10 − CGPS1 (mm)",
         ylabel=f"Mean change in wall thickness at the rim (%), radius ≥ {rim:g}",
-        title=f"Rim of the smoothed mesh map (FWHM {fwhm_mm:g} mm)",
+        title=f"Rim of the smoothed mesh map (FWHM {fwhm_mm:g} mm, {match} matching)",
     )
 
     ax = axes[1, 1]
@@ -368,6 +374,7 @@ def parse_args() -> argparse.Namespace:
         "--rim", type=float, default=RIM, help="Smallest normalised bullseye radius that counts as rim."
     )
     parser.add_argument("--workers", type=int, default=1, help="Number of subjects measured in parallel.")
+    add_match_argument(parser)
     return parser.parse_args()
 
 
@@ -381,7 +388,8 @@ if __name__ == "__main__":
     if args.subjects:
         subjects = subjects[subjects["CGPS1"].isin(args.subjects)]
 
-    mesh_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    mesh_folder = match_run_folder(root, args.match)
+    name = f"{TABLE_NAME}{match_suffix(args.match)}"
     task = partial(length_task, folders=folders, mesh_folder=mesh_folder, polar=polar_name(args.fwhm_mm), rim=args.rim)
     rows = run_subjects(task, pair_list(subjects), args.workers, describe_lengths)
     if not rows:
@@ -409,13 +417,13 @@ if __name__ == "__main__":
 
     table_folder = Path(root) / HT_FOLDER
     table_folder.mkdir(parents=True, exist_ok=True)
-    table.to_csv(table_folder / f"{TABLE_NAME}.csv", index=False)
-    summary.to_csv(table_folder / f"{TABLE_NAME}_summary.csv", index=False)
-    correlations.to_csv(table_folder / f"{TABLE_NAME}_correlations.csv", index=False)
+    table.to_csv(table_folder / f"{name}.csv", index=False)
+    summary.to_csv(table_folder / f"{name}_summary.csv", index=False)
+    correlations.to_csv(table_folder / f"{name}_correlations.csv", index=False)
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    figure = length_figure(table, groups, args.rim, args.fwhm_mm)
-    figure.savefig(figure_folder / f"{TABLE_NAME}.png", dpi=200, bbox_inches="tight")
+    figure = length_figure(table, groups, args.rim, args.fwhm_mm, args.match)
+    figure.savefig(figure_folder / f"{name}.png", dpi=200, bbox_inches="tight")
     plt.close(figure)
-    print(f"Tables saved to: {table_folder / TABLE_NAME}.csv, _summary.csv and _correlations.csv")
-    print(f"Figure saved to: {figure_folder / TABLE_NAME}.png")
+    print(f"Tables saved to: {table_folder / name}.csv, _summary.csv and _correlations.csv")
+    print(f"Figure saved to: {figure_folder / name}.png")

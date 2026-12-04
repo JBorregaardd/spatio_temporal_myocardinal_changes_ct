@@ -13,8 +13,10 @@
 # The per-subject table is saved in that run folder; the agreement per segment and the figure (scatter, Bland-Altman and the mean
 # difference per segment) in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
 # e.g. uv run repeated_measures/bullseye/compare_segment_methods.py
+#      uv run repeated_measures/bullseye/compare_segment_methods.py --match deformable
 #################################################################################################################################################
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -33,7 +35,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 
 from bullseye_mesh_delta import FIGURE_FOLDER  # noqa: E402
-from mesh_delta import AORTA_EXCLUSION_MM, DELTA_MESH, QC_FILE, RUN_NAME, mesh_points  # noqa: E402
+from mesh_delta import (  # noqa: E402
+    AORTA_EXCLUSION_MM,
+    DELTA_MESH,
+    QC_FILE,
+    add_match_argument,
+    match_run_folder,
+    match_suffix,
+    mesh_points,
+)
 from bullseye_segment_delta import WALL_SEGMENTS, draw_bullseye  # noqa: E402
 from match_distance import SEGMENT_MESH, vertex_segments  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
@@ -232,9 +242,17 @@ def comparison_figure(comparison: pd.DataFrame, summary: pd.DataFrame) -> plt.Fi
     return fig
 
 
+def parse_args() -> argparse.Namespace:
+    """Command line arguments."""
+    parser = argparse.ArgumentParser(description="Mesh method against the registration-free segment method.")
+    add_match_argument(parser)
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
     root, _ = load_environment()
-    run_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    run_folder = match_run_folder(root, args.match)
     folders = {dataset: Path(run_output_dir(root, dataset, AORTA_EXCLUSION_MM)) for dataset in DATASETS}
     subjects = read_ids(run_folder / QC_FILE, list(DATASETS))
 
@@ -249,10 +267,11 @@ if __name__ == "__main__":
     print(f"\nSubjects with the largest mean |mesh - segment| over the wall segments (mm):\n{worst.round(2)}")
 
     figure_folder = Path(root) / FIGURE_FOLDER
+    name = f"{FIGURE_NAME}{match_suffix(args.match)}"
     figure_folder.mkdir(parents=True, exist_ok=True)
-    summary.to_csv(figure_folder / f"{FIGURE_NAME}.csv", index=False)
+    summary.to_csv(figure_folder / f"{name}.csv", index=False)
     figure = comparison_figure(comparison, summary)
-    figure.savefig(figure_folder / f"{FIGURE_NAME}.png", dpi=300, bbox_inches="tight")
+    figure.savefig(figure_folder / f"{name}.png", dpi=300, bbox_inches="tight")
     plt.close(figure)
     print(f"Per subject table saved to: {run_folder / SUBJECT_TABLE}")
-    print(f"Agreement and figure saved to: {figure_folder / FIGURE_NAME}.csv/.png")
+    print(f"Agreement and figure saved to: {figure_folder / name}.csv/.png")

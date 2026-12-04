@@ -31,7 +31,15 @@ from vtk.util.numpy_support import vtk_to_numpy  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from bullseye_mesh_delta import FIGURE_FOLDER  # noqa: E402
-from mesh_delta import AORTA_EXCLUSION_MM, DELTA_MESH, QC_FILE, RUN_NAME, mesh_points  # noqa: E402
+from mesh_delta import (  # noqa: E402
+    AORTA_EXCLUSION_MM,
+    DELTA_MESH,
+    QC_FILE,
+    add_match_argument,
+    match_run_folder,
+    match_suffix,
+    mesh_points,
+)
 from bullseye_segment_delta import WALL_SEGMENTS, draw_bullseye  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import DATASETS, read_ids  # noqa: E402
@@ -178,13 +186,14 @@ def parse_args() -> argparse.Namespace:
     """Command line arguments."""
     parser = argparse.ArgumentParser(description="Match distance between CGPS1 and CGPS10 vertices per AHA segment.")
     parser.add_argument("--threshold-mm", type=float, default=THRESHOLD_MM, help="Distance that counts as far.")
+    add_match_argument(parser)
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
     root, _ = load_environment()
-    run_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    run_folder = match_run_folder(root, args.match)
     subjects = read_ids(run_folder / QC_FILE, list(DATASETS))
     cgps1_folder = Path(run_output_dir(root, "CGPS1", AORTA_EXCLUSION_MM))
 
@@ -197,7 +206,7 @@ if __name__ == "__main__":
 
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    name = f"{SUMMARY_NAME}_{args.threshold_mm:g}mm"
+    name = f"{SUMMARY_NAME}_{args.threshold_mm:g}mm{match_suffix(args.match)}"
     summary.to_csv(figure_folder / f"{name}.csv", index=False)
     figure = summary_figure(summary, args.threshold_mm, n_subjects)
     figure.savefig(figure_folder / f"{name}.png", dpi=300, bbox_inches="tight")

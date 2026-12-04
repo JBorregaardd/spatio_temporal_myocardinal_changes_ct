@@ -37,7 +37,9 @@ from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
     DELTA_MESH,
     QC_FILE,
-    RUN_NAME,
+    add_match_argument,
+    match_run_folder,
+    match_suffix,
     mesh_points,
     pair_list,
     point_array,
@@ -232,6 +234,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--limits-mm", type=float, nargs="+", default=LIMITS_MM, help="Candidate minimum thicknesses.")
     parser.add_argument("--sample", type=int, default=SAMPLE, help="Matched vertices sampled per subject.")
     parser.add_argument("--workers", type=int, default=1, help="Number of subjects read in parallel.")
+    add_match_argument(parser)
     return parser.parse_args()
 
 
@@ -239,7 +242,8 @@ if __name__ == "__main__":
     args = parse_args()
     limits = sorted(set(args.limits_mm))
     root, _ = load_environment()
-    run_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    run_folder = match_run_folder(root, args.match)
+    name = f"{SUMMARY_NAME}{match_suffix(args.match)}"
     cgps1_folder = Path(run_output_dir(root, "CGPS1", AORTA_EXCLUSION_MM))
     subjects = read_ids(run_folder / QC_FILE, list(DATASETS))
     subjects = subjects[[(run_folder / f"{a}_{b}" / DELTA_MESH).is_file() for a, b in pair_list(subjects)]]
@@ -257,9 +261,9 @@ if __name__ == "__main__":
 
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    summary.to_csv(figure_folder / f"{SUMMARY_NAME}.csv", index=False)
+    summary.to_csv(figure_folder / f"{name}.csv", index=False)
     figure = check_figure(table, sample, limits, len(results))
-    figure.savefig(figure_folder / f"{SUMMARY_NAME}.png", dpi=200, bbox_inches="tight")
+    figure.savefig(figure_folder / f"{name}.png", dpi=200, bbox_inches="tight")
     plt.close(figure)
     print(f"Per subject table saved to: {run_folder / SUBJECT_TABLE}")
-    print(f"Summary and figure saved to: {figure_folder / SUMMARY_NAME}.csv/.png")
+    print(f"Summary and figure saved to: {figure_folder / name}.csv/.png")

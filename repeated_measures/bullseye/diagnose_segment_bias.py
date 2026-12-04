@@ -43,7 +43,14 @@ from bullseye_quarter_distribution import POINTS_FILE, quarter_labels  # noqa: E
 from bullseye_quarter_distribution import RUN_NAME as QUARTER_RUN_NAME  # noqa: E402
 from compare_segment_methods import SUBJECT_TABLE as COMPARISON_TABLE  # noqa: E402
 from match_distance import SUBJECT_TABLE as MATCH_TABLE  # noqa: E402
-from mesh_delta import AORTA_EXCLUSION_MM, RUN_NAME, pair_list, run_subjects  # noqa: E402
+from mesh_delta import (  # noqa: E402
+    AORTA_EXCLUSION_MM,
+    add_match_argument,
+    match_run_folder,
+    match_suffix,
+    pair_list,
+    run_subjects,
+)
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import DATASETS, read_ids  # noqa: E402
 from thickness import load_thickness  # noqa: E402
@@ -214,13 +221,15 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Possible causes of the mesh vs segment method bias per segment.")
     parser.add_argument("--workers", type=int, default=1, help="Number of subjects processed in parallel.")
     parser.add_argument("--overwrite", action="store_true", help="Recompute the per-subject inputs even if saved.")
+    add_match_argument(parser)
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
     root, _ = load_environment()
-    mesh_folder = Path(run_output_dir(root, RUN_NAME, AORTA_EXCLUSION_MM))
+    mesh_folder = match_run_folder(root, args.match)
+    name = f"{SUMMARY_NAME}{match_suffix(args.match)}"
     quarter_folder = Path(run_output_dir(root, QUARTER_RUN_NAME, AORTA_EXCLUSION_MM))
     folders = {dataset: Path(run_output_dir(root, dataset, AORTA_EXCLUSION_MM)) for dataset in DATASETS}
 
@@ -250,10 +259,10 @@ if __name__ == "__main__":
 
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    summary.to_csv(figure_folder / f"{SUMMARY_NAME}.csv", index=False)
+    summary.to_csv(figure_folder / f"{name}.csv", index=False)
     table.to_csv(mesh_folder / f"{SUMMARY_NAME}_per_subject.csv", index=False)
     figure = diagnosis_figure(table, summary)
-    figure.savefig(figure_folder / f"{SUMMARY_NAME}.png", dpi=200, bbox_inches="tight")
+    figure.savefig(figure_folder / f"{name}.png", dpi=200, bbox_inches="tight")
     plt.close(figure)
     print(f"Per subject table saved to: {mesh_folder / f'{SUMMARY_NAME}_per_subject.csv'}")
-    print(f"Summary and figure saved to: {figure_folder / SUMMARY_NAME}.csv/.png")
+    print(f"Summary and figure saved to: {figure_folder / name}.csv/.png")
