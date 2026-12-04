@@ -104,7 +104,14 @@
     (after `bullseye_smooth_delta.py --all --fwhm-mm 10` and `bullseye_quarter_distribution.py --all`; needs
     `CGPS1_HT.csv` and the patient summaries). How far the CGPS1 vertices had to reach along their line to the CGPS10
     endocardium per AHA segment (share above a threshold and share unmatched, over the subjects processed so far) is
-    summarised with `uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3`. The mesh change is checked
+    summarised with `uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3`. Whether CGPS1 and CGPS10
+    cover the same length of the myocardium is checked with
+    `uv run repeated_measures/bullseye/myocardium_length.py --workers 8`: it measures per scan, along the pipeline's
+    long axis (lv17.nii.gz and lv17_transform.txt), the apex tip to the basal end of the bullseye, to the top of the
+    myocardium and the part above the basal end, and per subject the change, the R-R phase change and (after
+    `bullseye_smooth_delta.py --all --fwhm-mm 10`) the mean thickness change at the rim of the map (`--rim 0.9`);
+    tables `myocardium_length*.csv` (per subject, per group with paired t-test, correlations) in `df/repeated_measures/`
+    and figure `myocardium_length.png` in `reports/figures/repeated_measures/bullseye`. The mesh change is checked
     against the registration-free segment method (change of each scan's own segment medians; Bland-Altman, correlation
     and mean difference per segment) with `uv run repeated_measures/bullseye/compare_segment_methods.py`. To look at the
     registration in 3D Slicer, `uv run repeated_measures/bullseye/slicer_overlay.py --subjects <CGPS1 ids>` writes each
