@@ -19,6 +19,7 @@
 #   volumes_plus  as volumes, with the EDV also from the best phase's point in the R-R interval and the LV myocardium volume
 #                 (the gap EDV - V_best is mostly the atrial kick, which depends on where in diastole the best phase falls and
 #                 the stiffness of the LV); both are measured in CGPS10 too (the LA volume added nothing and was left out).
+#                 Its ESV is c + d * V_es, without the ES phase, which CGPS10 does not record for every scan.
 #                 cfa/apply_ef_calibration.py applies it to CGPS10
 # The performance is from 10-fold cross-validation grouped by patient (bias, limits of agreement, RMSE, MAE, r of the predicted vs true
 # EF) and the coefficients are fitted on all patients with a 95% CI from a patient bootstrap.
@@ -206,7 +207,7 @@ def fit_models(table: pd.DataFrame) -> dict[str, np.ndarray]:
 
     Returns:
         ``linear``: (a, b); ``linear_phase``: (a, b, c); ``volumes``: (a, b, c, d, e); ``volumes_plus``: the EDV
-        intercept and the coefficients of ``EDV_FEATURES``, then the three ESV coefficients of ``volumes``.
+        intercept and the coefficients of ``EDV_FEATURES``, then the ESV intercept and the coefficient of ``v_es_ml``.
     """
     w = table["weight"].to_numpy()
     edv = fit_wls(table[["v_best_ml"]].to_numpy(), table["edv_ml"].to_numpy(), w)
@@ -216,11 +217,12 @@ def fit_models(table: pd.DataFrame) -> dict[str, np.ndarray]:
         edv_plus = fit_wls(table[features].to_numpy(), table["edv_ml"].to_numpy(), w)
     else:
         edv_plus = np.full(len(features) + 1, np.nan)
+    esv_plus = fit_wls(table[["v_es_ml"]].to_numpy(), table["esv_ml"].to_numpy(), w)
     return {
         "linear": fit_wls(table[["ef_proxy"]].to_numpy(), table["ef_true"].to_numpy(), w),
         "linear_phase": fit_wls(table[["ef_proxy", "es_phase_pct"]].to_numpy(), table["ef_true"].to_numpy(), w),
         "volumes": np.concatenate([edv, esv]),
-        "volumes_plus": np.concatenate([edv_plus, esv]),
+        "volumes_plus": np.concatenate([edv_plus, esv_plus]),
     }
 
 
@@ -230,12 +232,13 @@ def predict(model: str, coefficients: dict[str, np.ndarray], table: pd.DataFrame
     Args:
         model: One of ``MODELS``.
         coefficients: Output of ``fit_models``; unused by ``uncorrected`` and ``paper``.
-        table: Rows with ``ef_proxy``, ``es_phase_pct``, ``v_es_ml`` and the ``EDV_FEATURES``.
+        table: Rows with ``ef_proxy``, ``v_es_ml``, the ``EDV_FEATURES`` and, except for ``volumes_plus``,
+            ``es_phase_pct``.
 
     Returns:
         The predictions.
     """
-    proxy, phase = table["ef_proxy"].to_numpy(), table["es_phase_pct"].to_numpy()
+    proxy = table["ef_proxy"].to_numpy()
     if model == "uncorrected":
         return proxy
     if model == "paper":
@@ -244,14 +247,14 @@ def predict(model: str, coefficients: dict[str, np.ndarray], table: pd.DataFrame
     if model == "linear":
         return c[0] + c[1] * proxy
     if model == "linear_phase":
-        return c[0] + c[1] * proxy + c[2] * phase
+        return c[0] + c[1] * proxy + c[2] * table["es_phase_pct"].to_numpy()
     if model == "volumes":
         edv = c[0] + c[1] * table["v_best_ml"].to_numpy()
-        esv_coefficients = c[2:]
+        esv = c[2] + c[3] * table["v_es_ml"].to_numpy() + c[4] * table["es_phase_pct"].to_numpy()
     else:
-        edv = c[0] + table[list(EDV_FEATURES)].to_numpy() @ c[1 : 1 + len(EDV_FEATURES)]
-        esv_coefficients = c[1 + len(EDV_FEATURES) :]
-    esv = esv_coefficients[0] + esv_coefficients[1] * table["v_es_ml"].to_numpy() + esv_coefficients[2] * phase
+        n_edv = 1 + len(EDV_FEATURES)
+        edv = c[0] + table[list(EDV_FEATURES)].to_numpy() @ c[1:n_edv]
+        esv = c[n_edv] + c[n_edv + 1] * table["v_es_ml"].to_numpy()
     return (edv - esv) / edv * 100
 
 
@@ -329,7 +332,6 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
             *(f"edv_{feature.removesuffix('_ml')}" for feature in EDV_FEATURES),
             "esv_intercept",
             "esv_v_es",
-            "esv_es_phase_pct",
         ],
     }
     estimates = fit_models(table)
