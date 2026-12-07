@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "side_project" / "valve_planes"))
 
 import valve_cycle  # noqa: E402
-from valve_cycle import closed_curve, cycle_summary, cycle_table, read_classifications  # noqa: E402
+from valve_cycle import cycle_summary, cycle_table, read_classifications  # noqa: E402
 
 PHASES = np.arange(0, 100, 5.0)
 
@@ -75,11 +75,6 @@ def test_cycle_summary_counts_valve_states(tmp_path: Path) -> None:
     assert first["n_both_closed"] == 6 and first["n_failed"] == 0
     assert first["ed_phase_pct"] == 0 and first["es_phase_pct"] == 35
     assert summary.loc["CFA-2_0002", "n_failed"] == 1
-
-
-def test_closed_curve_wraps_to_the_next_r_wave() -> None:
-    x, y = closed_curve(pd.Series([0.0, 50.0]), pd.Series([100.0, 60.0]))
-    assert list(x) == [0, 50, 100] and list(y) == [100, 60, 100]
 
 
 def test_cli_writes_figures_and_tables(tmp_path: Path, monkeypatch) -> None:

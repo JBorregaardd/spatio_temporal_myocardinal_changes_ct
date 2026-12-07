@@ -3,7 +3,7 @@
 Needs the chamber volumes of every phase from ``cfa/volume_curves.py`` (``<PROJECT_ROOT>/df/cfa/volume_curves.csv``) and
 the classifications of the same scans from ``valve.py classify`` (``results/classify/<run>/<run>.csv``, scan
 ids ``CFA-2_<id>_<phase>``). Per patient a figure shows the LV and LA blood pool volume against the point in the R-R
-interval (the curve is closed from 95% to the 0% of the next beat, and the high-res best phase is marked) above a strip
+interval (the high-res best phase is marked) above a strip
 with the classification (open or closed) of the aortic and mitral valve in each phase. Writes to
 ``results/classify/<run>/cycle/`` of the side project (``VALVE_RESULTS_DIR``):
 
@@ -109,14 +109,6 @@ def cycle_summary(table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def closed_curve(phases: pd.Series, values: pd.Series) -> tuple[np.ndarray, np.ndarray]:
-    """Append the 0% value at 100% so the curve runs to the R wave of the next beat."""
-    x, y = phases.to_numpy(), values.to_numpy()
-    if len(x) and x[0] == 0:
-        x, y = np.append(x, 100.0), np.append(y, y[0])
-    return x, y
-
-
 def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> None:
     """Plot one patient's LV and LA volume over the R-R interval above a strip with the valve classifications.
 
@@ -130,8 +122,7 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
         2, 1, figsize=(8, 5.2), sharex=True, gridspec_kw={"height_ratios": [4, 1], "hspace": 0.08}
     )
     for column, name, color in (("lv_volume_ml", "LV", SERIES[0]), ("la_volume_ml", "LA", SERIES[1])):
-        x, y = closed_curve(phases["phase_pct"], phases[column])
-        ax.plot(x, y, color=color, lw=2, marker="o", ms=4, label=f"{name} blood pool")
+        ax.plot(phases["phase_pct"], phases[column], color=color, lw=2, marker="o", ms=4, label=f"{name} blood pool")
     if best is not None:
         ax.scatter(
             best["phase_pct"],
@@ -175,7 +166,7 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
                 )
             )
     strip.set(
-        xlim=(-2.5, 100),
+        xlim=(-2.5, 97.5),
         ylim=(-0.6, len(VALVES) - 0.4),
         yticks=range(len(VALVES)),
         yticklabels=[valve.capitalize() for valve in VALVES],
