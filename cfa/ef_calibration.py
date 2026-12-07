@@ -16,9 +16,10 @@
 #   linear        EF = a + b * EF_proxy
 #   linear_phase  EF = a + b * EF_proxy + c * p
 #   volumes       EDV = a + b * V_best, ESV = c + d * V_es + e * p, EF from the predicted EDV and ESV
-#   volumes_plus  as volumes, with the EDV also from the best phase's point in the R-R interval, LA volume and LV myocardium
-#                 volume (the gap EDV - V_best is mostly the atrial kick, which depends on where in diastole the best phase
-#                 falls, the atrium and the stiffness of the LV); all of them are measured in CGPS10 too
+#   volumes_plus  as volumes, with the EDV also from the best phase's point in the R-R interval and the LV myocardium volume
+#                 (the gap EDV - V_best is mostly the atrial kick, which depends on where in diastole the best phase falls and
+#                 the stiffness of the LV); both are measured in CGPS10 too (the LA volume added nothing and was left out).
+#                 cfa/apply_ef_calibration.py applies it to CGPS10
 # The performance is from 10-fold cross-validation grouped by patient (bias, limits of agreement, RMSE, MAE, r of the predicted vs true
 # EF) and the coefficients are fitted on all patients with a 95% CI from a patient bootstrap.
 # Patients whose curve is implausible (ES phase outside 15-60% or ED phase within 20-75%) are excluded; --min-ef excludes low true EF.
@@ -64,7 +65,7 @@ HEART_RATE_LIMITS = (30.0, 150.0)
 GRID_STEP = 5.0
 TIMINGS = ("own", "percent")
 MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes", "volumes_plus")
-EDV_FEATURES = ("v_best_ml", "best_phase_pct", "la_best_ml", "lvm_best_ml")
+EDV_FEATURES = ("v_best_ml", "best_phase_pct", "lvm_best_ml")
 COLORS = {
     "uncorrected": "#52514e",
     "paper": "#eb6834",

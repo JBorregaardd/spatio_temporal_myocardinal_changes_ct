@@ -156,7 +156,11 @@
     `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
     `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`, plus `low_ef.csv` for the low-EF exclusion
     (sensitivity/specificity of each model and of cutoffs on the proxy EF for a true EF below `--ef-threshold`,
-    default 50).
+    default 50). The `volumes_plus` model (EDV from the best phase LV volume, its % R-R and the LV myocardium volume)
+    is applied to CGPS10 with `uv run cfa/apply_ef_calibration.py` (after `ef_calibration.py`, `scan_phases.py` and
+    `main_statistics_df.py --dataset CGPS10`): subjects with a corrected EF below the cutoff (default 50 + the lower
+    limit of agreement in CFA-2, about 43.7; `--cutoff` to override) are flagged as low EF, saved in
+    `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`).
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 

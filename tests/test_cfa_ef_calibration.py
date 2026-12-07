@@ -181,17 +181,14 @@ def test_volumes_plus_recovers_the_edv_from_the_best_phase_features() -> None:
             "weight": 1.0,
             "v_best_ml": rng.uniform(100, 200, n),
             "best_phase_pct": rng.uniform(60, 90, n),
-            "la_best_ml": rng.uniform(40, 110, n),
             "lvm_best_ml": rng.uniform(80, 170, n),
             "v_es_ml": rng.uniform(40, 90, n),
         }
     )
-    table["edv_ml"] = (
-        5 + table["v_best_ml"] - 0.3 * table["best_phase_pct"] + 0.2 * table["la_best_ml"] + 0.1 * table["lvm_best_ml"]
-    )
+    table["edv_ml"] = 5 + table["v_best_ml"] - 0.3 * table["best_phase_pct"] + 0.1 * table["lvm_best_ml"]
     table["esv_ml"] = table["v_es_ml"]
     table["ef_true"] = (table["edv_ml"] - table["esv_ml"]) / table["edv_ml"] * 100
     table["ef_proxy"] = (table["v_best_ml"] - table["v_es_ml"]) / table["v_best_ml"] * 100
     coefficients = fit_models(table)
-    assert coefficients["volumes_plus"][:5] == pytest.approx([5, 1, -0.3, 0.2, 0.1], abs=1e-6)
+    assert coefficients["volumes_plus"][:4] == pytest.approx([5, 1, -0.3, 0.1], abs=1e-6)
     assert predict("volumes_plus", coefficients, table) == pytest.approx(table["ef_true"].to_numpy())
