@@ -151,7 +151,8 @@
     in ms and follow each patient's systole, so by default (`--es-timing own --es-jitter 5`) the ES volume is taken at
     each CFA-2 patient's own end-systole shifted by -5/0/+5%; `--es-timing percent` instead uses the CGPS10 ES phase
     distribution from `scan_phases.py`, unrelated to the patient. It compares the paper's formula with refitted
-    linear, linear + ES phase and EDV/ESV models by grouped cross-validation and saves `performance.csv`,
+    linear, linear + ES phase and EDV/ESV models (`volumes`, and `volumes_plus` with the EDV also from the best
+    phase's % R-R, LA volume and LV myocardium volume, all measurable in CGPS10) by grouped cross-validation and saves `performance.csv`,
     `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
     `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`, plus `low_ef.csv` for the low-EF exclusion
     (sensitivity/specificity of each model and of cutoffs on the proxy EF for a true EF below `--ef-threshold`,
