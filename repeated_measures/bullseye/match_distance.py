@@ -9,7 +9,7 @@
 # It uses every subject listed in <PROJECT_ROOT>/output/CGPS1_CGPS10_mesh_delta_0mm/registration_qc.csv, so run mesh_delta.py
 # first. The per-subject table is saved in that run folder, and the per-segment summary over subjects and its bullseye figure in
 # <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
-# e.g. uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3
+# e.g. uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3 --match deformable
 #################################################################################################################################################
 
 import argparse
