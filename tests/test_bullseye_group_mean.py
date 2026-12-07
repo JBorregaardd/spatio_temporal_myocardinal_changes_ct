@@ -21,13 +21,13 @@ def test_summarise_stack_coverage() -> None:
 
 
 def test_subject_classes() -> None:
-    """Sex comes from CGPS1, else CGPS10; HT from the CGPS1 scan."""
+    """Sex comes from CGPS1, else CGPS10; LVH from the CGPS1 scan."""
     pairs = pd.DataFrame({"CGPS1": ["a", "b"], "CGPS10": ["x", "y"]})
     summaries = {
         "CGPS1": pd.DataFrame({"patient_id": ["a"], "sex": [1]}),
         "CGPS10": pd.DataFrame({"patient_id": ["x", "y"], "sex": [0, 0]}),
     }
-    ht = pd.DataFrame({"patient_id": ["a", "b"], "HT": [True, False]})
-    classes = subject_classes(pairs, summaries, ht)
+    lvh = pd.DataFrame({"patient_id": ["a", "b"], "LVH": [True, False]})
+    classes = subject_classes(pairs, summaries, lvh)
     assert classes["sex"].tolist() == [1, 0]
-    assert classes["HT"].tolist() == [True, False]
+    assert classes["LVH"].tolist() == [True, False]

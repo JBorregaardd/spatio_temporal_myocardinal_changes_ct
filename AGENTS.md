@@ -65,15 +65,15 @@
     R-R percentages is run with `uv run repeated_measures/rr_ttest.py`, saved in
     `df/repeated_measures/rr_ttest.csv`) and each dataset's
     `output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv` (from `main_statistics_df.py`). The lines are
-    coloured by `df/repeated_measures/CGPS1_HT.csv` (with the mean and 95% CI of each HT class on top), made with `uv run repeated_measures/ht_classifier.py
-    --threshold-mm 15` (HT when the CGPS1 `lvm_average_thickness_mm` is above the threshold). The change
+    coloured by `df/repeated_measures/CGPS1_LVH.csv` (with the mean and 95% CI of each LVH class on top), made with `uv run repeated_measures/lvh_classifier.py
+    --threshold-mm 15` (LVH when the CGPS1 `lvm_average_thickness_mm` is above the threshold). The change
     (CGPS10 - CGPS1) of every patient summary feature is computed with `uv run repeated_measures/deltas.py`, saved
     in `df/repeated_measures/deltas.csv` (together with the CGPS1 and CGPS10 values). The correlation matrices of the
     CGPS1 values, the CGPS10 values and the deltas of the linked subjects are made in one run in R with
     `Rscript repeated_measures/correlation_matrix.R pearson` (or `spearman`; needs the R package `corrplot`). The
-    bullseye plots of the change in median wall thickness (%) per AHA segment (1x4: women and men with HT, then
-    without HT; apex greyed out) are made with `uv run repeated_measures/bullseye/bullseye_segment_delta.py`; it needs the links table,
-    `CGPS1_HT.csv` and each dataset's `output/<dataset>_0mm/statistics/statistics_thickness_per_segment.csv` and
+    bullseye plots of the change in median wall thickness (%) per AHA segment (1x4: women and men with LVH, then
+    without LVH; apex greyed out) are made with `uv run repeated_measures/bullseye/bullseye_segment_delta.py`; it needs the links table,
+    `CGPS1_LVH.csv` and each dataset's `output/<dataset>_0mm/statistics/statistics_thickness_per_segment.csv` and
     `statistics_patient_summary.csv`. The change per subject on the mesh itself is made in three steps in
     `repeated_measures/bullseye/`, which share `--n 20 --seed 0` (the same random subjects), `--subjects`, `--all` and
     `--workers`: `uv run repeated_measures/bullseye/mesh_delta.py --all --workers 8` registers CGPS10 rigidly onto
@@ -107,12 +107,12 @@
     difference with the size of the change, the unmatched share and the segment's share of the wall) with
     `uv run repeated_measures/bullseye/diagnose_segment_bias.py --workers 8` (after `compare_segment_methods.py`,
     `bullseye_quarter_distribution.py --all` and, optionally, `match_distance.py`). The group maps (mean and median per
-    cell over the subjects of women and men with and without HT; cells with data in less than `--coverage` of a group
+    cell over the subjects of women and men with and without LVH; cells with data in less than `--coverage` of a group
     are grey) of the smoothed mesh change (mean of the subjects' % changes) and of a quarter percentile change (mm) are
     made with
     `uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8`
     (after `bullseye_smooth_delta.py --all --fwhm-mm 10` and `bullseye_quarter_distribution.py --all`; needs
-    `CGPS1_HT.csv` and the patient summaries). How far the CGPS1 vertices had to reach along their line to the CGPS10
+    `CGPS1_LVH.csv` and the patient summaries). How far the CGPS1 vertices had to reach along their line to the CGPS10
     endocardium per AHA segment (share above a threshold and share unmatched, over the subjects processed so far) is
     summarised with `uv run repeated_measures/bullseye/match_distance.py --threshold-mm 3`. Whether CGPS1 and CGPS10
     cover the same length of the myocardium is checked with
@@ -132,11 +132,11 @@
     subject's deformation again and also writes the CGPS10 surfaces after the ICP and the deformation (orange in Slicer)
     and the deformation as an ITK displacement field, `CGPS10_deformation.h5`, under which the loader puts the ICP
     transform so a CGPS10 CT is deformed too, to the subject's `slicer/` folder in
-    `output/CGPS1_CGPS10_mesh_delta_deformable_0mm/`. A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
+    `output/CGPS1_CGPS10_mesh_delta_deformable_0mm/`. A linear mixed model, `value ~ time * LVH * sex + age_c + (1 | subject)`, of one
     patient summary measurement is fitted in R (package `nlme`) with
     `Rscript repeated_measures/LMM.R --measurement lvm_average_thickness_mm` (add `--dropouts` to also use the CGPS1
-    subjects without follow-up; needs only `nlme`, which comes with R); it prints and saves the change per HT class and sex, the HT and sex interactions and an
-    ANCOVA (`CGPS10 ~ CGPS1 + HT * sex + age_c`) as sensitivity analysis in `df/repeated_measures/LMM_<measurement>_*.csv`.
+    subjects without follow-up; needs only `nlme`, which comes with R); it prints and saves the change per LVH class and sex, the LVH and sex interactions and an
+    ANCOVA (`CGPS10 ~ CGPS1 + LVH * sex + age_c`) as sensitivity analysis in `df/repeated_measures/LMM_<measurement>_*.csv`.
 * The multiphase CFA-2 scans (20 phases 0-95% of the R-R interval plus the scanner's high-res best phase, in `CFA_DIR`
     in `.env`, default `/storage/DTU-CFA-2_v2`) live in `cfa/`. `uv run cfa/volume_curves.py --workers 8` measures the
     chamber volumes of every phase from the TotalSegmentator heartchambers_highres segmentations and saves

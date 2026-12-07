@@ -20,7 +20,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
 
-from ht_classifier import HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FOLDER  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment  # noqa: E402
 from spaghetti_plot import DATASETS, LINKS_FILE, patient_summary_path, read_ids  # noqa: E402
 
@@ -128,7 +128,7 @@ if __name__ == "__main__":
     print(f"{len(table)} of {len(links)} linked subjects are in both patient summaries.")
     print(delta_summary(table, FEATURES)[["feature", "n", "mean ± sd"]].to_string(index=False))
 
-    output_folder = Path(root) / HT_FOLDER
+    output_folder = Path(root) / LVH_FOLDER
     output_folder.mkdir(parents=True, exist_ok=True)
     table.to_csv(output_folder / DELTAS_FILE, index=False)
     print(f"Table saved to: {output_folder / DELTAS_FILE}")

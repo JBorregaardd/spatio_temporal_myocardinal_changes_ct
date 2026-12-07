@@ -1,12 +1,12 @@
 #################################################################################################################################################
 # This script plots the relative change of the median LV wall thickness per AHA segment as bullseye plots, for the subjects scanned in
 # both CGPS1 (baseline) and CGPS10 (10-year follow-up). For each subject and segment the change is 100 * (CGPS10 - CGPS1) / CGPS1 of
-# the median thickness, and the changes are averaged per group. The figure has four bullseyes in one row: women with HT, men with HT,
-# women without HT and men without HT, on one shared, symmetric colour scale. The apex (segment 17) is greyed out, as it is left out of
+# the median thickness, and the changes are averaged per group. The figure has four bullseyes in one row: women with LVH, men with LVH,
+# women without LVH and men without LVH, on one shared, symmetric colour scale. The apex (segment 17) is greyed out, as it is left out of
 # the wall thickness elsewhere in the analysis.
 # The per-segment thickness is read from <run folder>/statistics/statistics_thickness_per_segment.csv and the sex from
 # <run folder>/statistics/statistics_patient_summary.csv of each dataset, so run main_statistics_df.py for both datasets first.
-# The HT class of each subject's CGPS1 scan is read from <PROJECT_ROOT>/df/repeated_measures/CGPS1_HT.csv, made by ht_classifier.py.
+# The LVH class of each subject's CGPS1 scan is read from <PROJECT_ROOT>/df/repeated_measures/CGPS1_LVH.csv, made by lvh_classifier.py.
 # The runs with 0 mm aortic exclusion are used, e.g. output/CGPS10_0mm. The subjects are linked by <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv,
 # made by comparative_analysis/compare.py.
 # The figure and the table of the group changes per segment are saved in <PROJECT_ROOT>/reports/figures/repeated_measures.
@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
 
 from main_all_df import SEX_CODES  # noqa: E402
-from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import DATASETS, LINKS_FILE, OUTPUT_FOLDER, PATIENT_SUMMARY, SEX_TITLES, read_ids  # noqa: E402
 
@@ -41,7 +41,7 @@ AORTA_EXCLUSION_MM = 0
 SEGMENT_STATISTICS = os.path.join("statistics", "statistics_thickness_per_segment.csv")
 STATISTIC = "median_thickness"
 PANELS = [(True, "female"), (True, "male"), (False, "female"), (False, "male")]
-HT_TITLES = {True: "with HT", False: "without HT"}
+LVH_TITLES = {True: "with LVH", False: "without LVH"}
 SEGMENTS = list(range(1, 18))
 WALL_SEGMENTS = list(range(1, 17))
 RINGS = [(0, 6), (6, 12), (12, 16)]
@@ -52,7 +52,7 @@ FIGURE_NAME = "bullseye_segment_delta_median_thickness"
 
 
 def segment_changes(
-    segments: dict[str, pd.DataFrame], summaries: dict[str, pd.DataFrame], links: pd.DataFrame, ht: pd.DataFrame
+    segments: dict[str, pd.DataFrame], summaries: dict[str, pd.DataFrame], links: pd.DataFrame, lvh: pd.DataFrame
 ) -> pd.DataFrame:
     """The relative change of the median thickness of each segment, one row per linked subject and segment.
 
@@ -61,11 +61,11 @@ def segment_changes(
             ``median_thickness``.
         summaries: Dataset name to its patient summary, with ``patient_id`` and ``sex``.
         links: One row per subject with the patient ids in the columns ``CGPS1`` and ``CGPS10``.
-        ht: One row per CGPS1 patient with ``patient_id`` and ``HT``, from ht_classifier.py.
+        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
         One row per subject and segment present at both examinations with ``CGPS1``, ``CGPS10`` (the ids), ``sex``
-        (0 = man, 1 = woman; from CGPS1, else CGPS10), ``HT`` (of the CGPS1 scan), ``segment`` and ``change_pct``
+        (0 = man, 1 = woman; from CGPS1, else CGPS10), ``LVH`` (of the CGPS1 scan), ``segment`` and ``change_pct``
         (100 * (CGPS10 - CGPS1) / CGPS1).
     """
     table = links[list(DATASETS)].drop_duplicates()
@@ -83,32 +83,32 @@ def segment_changes(
         codes = summary.drop_duplicates("patient_id").set_index("patient_id")["sex"].astype("Float64")
         sex = sex.fillna(table[dataset].map(codes).astype("Float64"))
     table["sex"] = sex
-    classes = ht.drop_duplicates("patient_id").set_index("patient_id")["HT"].astype("boolean")
-    table["HT"] = table["CGPS1"].map(classes).astype("boolean")
+    classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
+    table["LVH"] = table["CGPS1"].map(classes).astype("boolean")
 
     table["change_pct"] = 100 * (table["CGPS10_value"] - table["CGPS1_value"]) / table["CGPS1_value"]
-    columns = [*DATASETS, "sex", "HT", "segment", "change_pct"]
+    columns = [*DATASETS, "sex", "LVH", "segment", "change_pct"]
     return table[columns].sort_values([*DATASETS, "segment"]).reset_index(drop=True)
 
 
 def group_changes(changes: pd.DataFrame) -> pd.DataFrame:
-    """Number of subjects and mean ± sd of the relative change per HT class, sex and segment.
+    """Number of subjects and mean ± sd of the relative change per LVH class, sex and segment.
 
     Args:
         changes: Table from ``segment_changes``.
 
     Returns:
-        One row per panel (HT class and sex) and segment 1-17 with ``HT``, ``sex``, ``segment``, ``n``,
+        One row per panel (LVH class and sex) and segment 1-17 with ``LVH``, ``sex``, ``segment``, ``n``,
         ``mean_change_pct`` and ``sd_change_pct``; segments without subjects have ``n`` 0 and missing values.
     """
     rows = []
-    for ht, sex in PANELS:
-        group = changes[(changes["HT"] == ht) & (changes["sex"] == SEX_CODES[sex])]
+    for lvh, sex in PANELS:
+        group = changes[(changes["LVH"] == lvh) & (changes["sex"] == SEX_CODES[sex])]
         summary = group.groupby("segment")["change_pct"].agg(["count", "mean", "std"]).reindex(SEGMENTS)
         rows.append(
             pd.DataFrame(
                 {
-                    "HT": ht,
+                    "LVH": lvh,
                     "sex": sex,
                     "segment": SEGMENTS,
                     "n": summary["count"].fillna(0).astype(int).to_numpy(),
@@ -181,11 +181,11 @@ def bullseye_figure(summary: pd.DataFrame, vmax: float, cmap: str = CMAP) -> plt
     fig, axes = plt.subplots(
         1, len(PANELS), figsize=(4.6 * len(PANELS), 5.6), subplot_kw=dict(polar=True), layout="constrained"
     )
-    for ax, (ht, sex) in zip(axes, PANELS):
-        panel = summary[(summary["HT"] == ht) & (summary["sex"] == sex)].set_index("segment")
+    for ax, (lvh, sex) in zip(axes, PANELS):
+        panel = summary[(summary["LVH"] == lvh) & (summary["sex"] == sex)].set_index("segment")
         values = panel["mean_change_pct"].reindex(WALL_SEGMENTS).to_numpy(dtype=float)
         n = int(panel["n"].reindex(WALL_SEGMENTS).max())
-        draw_bullseye(ax, values, norm, cmap, f"{SEX_TITLES[sex]} {HT_TITLES[ht]}\n(n = {n})")
+        draw_bullseye(ax, values, norm, cmap, f"{SEX_TITLES[sex]} {LVH_TITLES[lvh]}\n(n = {n})")
     colorbar = fig.colorbar(
         ScalarMappable(norm=norm, cmap=cmap), ax=axes, orientation="horizontal", shrink=0.4, aspect=40, pad=0.04
     )
@@ -197,7 +197,7 @@ def bullseye_figure(summary: pd.DataFrame, vmax: float, cmap: str = CMAP) -> plt
 if __name__ == "__main__":
     root, _ = load_environment()
     links = read_ids(Path(root) / "df" / LINKS_FILE, list(DATASETS))
-    ht = read_ids(Path(root) / HT_FOLDER / HT_FILE, ["patient_id"])
+    lvh = read_ids(Path(root) / LVH_FOLDER / LVH_FILE, ["patient_id"])
 
     segments, summaries = {}, {}
     for dataset in DATASETS:
@@ -206,12 +206,12 @@ if __name__ == "__main__":
         segments[dataset] = read_ids(run_folder / SEGMENT_STATISTICS, ["patient_id"])
         summaries[dataset] = read_ids(run_folder / PATIENT_SUMMARY, ["patient_id"])
 
-    changes = segment_changes(segments, summaries, links, ht)
+    changes = segment_changes(segments, summaries, links, lvh)
     subjects = changes[list(DATASETS)].drop_duplicates()
     print(f"{len(subjects)} of {len(links)} linked subjects have segment thickness at both examinations.")
-    unclassified = changes.loc[changes["HT"].isna() | changes["sex"].isna(), list(DATASETS)].drop_duplicates()
+    unclassified = changes.loc[changes["LVH"].isna() | changes["sex"].isna(), list(DATASETS)].drop_duplicates()
     if len(unclassified):
-        print(f"[WARN] {len(unclassified)} subjects without an HT class or sex are left out of the plots.")
+        print(f"[WARN] {len(unclassified)} subjects without an LVH class or sex are left out of the plots.")
 
     summary = group_changes(changes)
     vmax = float(np.nanmax(np.abs(summary.loc[summary["segment"].isin(WALL_SEGMENTS), "mean_change_pct"])))

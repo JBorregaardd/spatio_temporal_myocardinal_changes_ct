@@ -11,9 +11,9 @@
 # Per subject it adds the change (CGPS10 - CGPS1) of each length, the R-R phases from the links table and, when
 # bullseye_smooth_delta.py has run with --fwhm-mm, the mean change in wall thickness (%) at the rim of the subject's smoothed map
 # (radius >= --rim, normalised so the edge is 1). It prints the mean change with 95% CI and a paired t-test per group (all subjects, and
-# women and men with and without HT) and the correlation of the length change with the rim change and with the change in R-R phase.
+# women and men with and without LVH) and the correlation of the length change with the rim change and with the change in R-R phase.
 # It needs the links table <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv, the finished pipeline runs output/CGPS1_0mm and output/CGPS10_0mm,
-# and for the groups the HT classes (ht_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
+# and for the groups the LVH classes (lvh_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
 # The tables are saved in <PROJECT_ROOT>/df/repeated_measures (myocardium_length.csv, _summary.csv, _correlations.csv) and the figure
 # in <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye/myocardium_length.png.
 # e.g. uv run repeated_measures/bullseye/myocardium_length.py --workers 8
@@ -46,7 +46,7 @@ from bullseye_group_mean import group_title, in_group, subject_classes  # noqa: 
 from bullseye_mesh_delta import FIGURE_FOLDER, load_polar  # noqa: E402
 from bullseye_segment_delta import PANELS, WALL_SEGMENTS  # noqa: E402
 from bullseye_smooth_delta import polar_name  # noqa: E402
-from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
 from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
     TRANSFORM_FILE,
@@ -60,7 +60,7 @@ from mesh_delta import (  # noqa: E402
     transform_matrix,
 )
 from pipeline import load_environment, run_output_dir  # noqa: E402
-from spaghetti_plot import DATASETS, HT_STYLES, LINKS_FILE, PATIENT_SUMMARY, mean_ci, read_ids  # noqa: E402
+from spaghetti_plot import DATASETS, LVH_STYLES, LINKS_FILE, PATIENT_SUMMARY, mean_ci, read_ids  # noqa: E402
 
 LV17_IMAGE = os.path.join("segmentations", "lv17", "lv17.nii.gz")
 APEX_SEGMENT = 17
@@ -80,7 +80,7 @@ CORRELATIONS = [
 FWHM_MM = 10.0
 RIM = 0.9
 TABLE_NAME = "myocardium_length"
-NO_CLASS_STYLE = ("No HT class", "#7f7f7f")
+NO_CLASS_STYLE = ("No LVH class", "#7f7f7f")
 
 
 def myocardium_voxels(lv17: sitk.Image) -> tuple[np.ndarray, np.ndarray]:
@@ -206,9 +206,9 @@ def describe_lengths(row: dict) -> str:
 
 
 def subject_groups(table: pd.DataFrame) -> dict[str, pd.DataFrame]:
-    """All subjects, then the subjects of each HT class and sex in the order of the bullseye panels."""
-    classified = table.dropna(subset=["HT", "sex"])
-    return {"All": table, **{group_title(ht, sex): in_group(classified, ht, sex) for ht, sex in PANELS}}
+    """All subjects, then the subjects of each LVH class and sex in the order of the bullseye panels."""
+    classified = table.dropna(subset=["LVH", "sex"])
+    return {"All": table, **{group_title(lvh, sex): in_group(classified, lvh, sex) for lvh, sex in PANELS}}
 
 
 def change_summary(groups: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -254,12 +254,12 @@ def pearson(table: pd.DataFrame, x: str, y: str) -> dict:
     return {"x": x, "y": y, "n": len(both), "pearson_r": float(result.statistic), "p": float(result.pvalue)}
 
 
-def scatter_by_ht(ax: plt.Axes, table: pd.DataFrame, x: str, y: str) -> None:
-    """Scatter of two columns with one colour per HT class, a legend and the Pearson r over all subjects.
+def scatter_by_lvh(ax: plt.Axes, table: pd.DataFrame, x: str, y: str) -> None:
+    """Scatter of two columns with one colour per LVH class, a legend and the Pearson r over all subjects.
 
     Args:
         ax: Axes to draw on.
-        table: One row per subject with the columns and ``HT``.
+        table: One row per subject with the columns and ``LVH``.
         x: Column on the x axis.
         y: Column on the y axis.
     """
@@ -267,8 +267,8 @@ def scatter_by_ht(ax: plt.Axes, table: pd.DataFrame, x: str, y: str) -> None:
     if correlation["n"] == 0:
         ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
         return
-    styles = [(table["HT"].eq(ht).fillna(False).astype(bool), *HT_STYLES[ht]) for ht in HT_STYLES]
-    styles.append((table["HT"].isna().to_numpy(), *NO_CLASS_STYLE))
+    styles = [(table["LVH"].eq(lvh).fillna(False).astype(bool), *LVH_STYLES[lvh]) for lvh in LVH_STYLES]
+    styles.append((table["LVH"].isna().to_numpy(), *NO_CLASS_STYLE))
     for rows, label, colour in styles:
         if rows.any():
             subset = table[rows]
@@ -290,7 +290,7 @@ def length_figure(
     """Bullseye length at both examinations, its change per group, and the change against the rim and R-R changes.
 
     Args:
-        table: One row per subject from ``length_task`` with ``HT`` and, if known, ``rr_percent_difference``.
+        table: One row per subject from ``length_task`` with ``LVH`` and, if known, ``rr_percent_difference``.
         groups: Group name to its subjects, from ``subject_groups``.
         rim: Smallest normalised radius that counts as rim.
         fwhm_mm: Smoothing of the mesh maps the rim change comes from.
@@ -303,7 +303,7 @@ def length_figure(
     grey = dict(color="0.6", linewidth=0.8, zorder=0)
 
     ax = axes[0, 0]
-    scatter_by_ht(ax, table, "CGPS1_bullseye_length_mm", "CGPS10_bullseye_length_mm")
+    scatter_by_lvh(ax, table, "CGPS1_bullseye_length_mm", "CGPS10_bullseye_length_mm")
     lengths = table[["CGPS1_bullseye_length_mm", "CGPS10_bullseye_length_mm"]].to_numpy(dtype=float)
     limits = [np.nanmin(lengths) - 2, np.nanmax(lengths) + 2]
     ax.plot(limits, limits, linestyle="--", **grey)
@@ -319,7 +319,7 @@ def length_figure(
     ax.set(ylabel="CGPS10 − CGPS1 (mm)", title="Change in the length of the bullseye wall")
 
     ax = axes[1, 0]
-    scatter_by_ht(ax, table, "delta_bullseye_length_mm", "rim_change_pct")
+    scatter_by_lvh(ax, table, "delta_bullseye_length_mm", "rim_change_pct")
     ax.axhline(0, **grey)
     ax.axvline(0, **grey)
     ax.set(
@@ -329,7 +329,7 @@ def length_figure(
     )
 
     ax = axes[1, 1]
-    scatter_by_ht(ax, table, "rr_percent_difference", "delta_bullseye_length_mm")
+    scatter_by_lvh(ax, table, "rr_percent_difference", "delta_bullseye_length_mm")
     ax.axhline(0, **grey)
     ax.axvline(0, **grey)
     ax.set(
@@ -342,7 +342,7 @@ def length_figure(
 
 
 def add_classes(table: pd.DataFrame, root: str, folders: dict[str, Path]) -> pd.DataFrame:
-    """Add each subject's sex and HT class, left missing with a warning when their tables are not there.
+    """Add each subject's sex and LVH class, left missing with a warning when their tables are not there.
 
     Args:
         table: One row per subject with ``CGPS1`` and ``CGPS10``.
@@ -350,18 +350,18 @@ def add_classes(table: pd.DataFrame, root: str, folders: dict[str, Path]) -> pd.
         folders: Dataset name to its pipeline run folder.
 
     Returns:
-        ``table`` with ``sex`` (0 = man, 1 = woman) and ``HT``.
+        ``table`` with ``sex`` (0 = man, 1 = woman) and ``LVH``.
     """
-    ht_path = Path(root) / HT_FOLDER / HT_FILE
+    lvh_path = Path(root) / LVH_FOLDER / LVH_FILE
     summary_paths = {dataset: folders[dataset] / PATIENT_SUMMARY for dataset in DATASETS}
-    missing = [str(path) for path in [ht_path, *summary_paths.values()] if not path.is_file()]
+    missing = [str(path) for path in [lvh_path, *summary_paths.values()] if not path.is_file()]
     if missing:
-        print(f"[WARN] No groups by sex and HT, missing: {', '.join(missing)}")
-        return table.assign(sex=pd.Series(pd.NA, index=table.index, dtype="Float64"), HT=pd.NA).astype(
-            {"HT": "boolean"}
+        print(f"[WARN] No groups by sex and LVH, missing: {', '.join(missing)}")
+        return table.assign(sex=pd.Series(pd.NA, index=table.index, dtype="Float64"), LVH=pd.NA).astype(
+            {"LVH": "boolean"}
         )
     summaries = {dataset: read_ids(path, ["patient_id"]) for dataset, path in summary_paths.items()}
-    classes = subject_classes(table, summaries, read_ids(ht_path, ["patient_id"]))
+    classes = subject_classes(table, summaries, read_ids(lvh_path, ["patient_id"]))
     return table.merge(classes, on=list(DATASETS), how="left")
 
 
@@ -402,7 +402,7 @@ if __name__ == "__main__":
         table = table.merge(rr, on=list(DATASETS), how="left")
     else:
         print("[WARN] The links table has no R-R phases; rerun comparative_analysis/compare.py to add them.")
-    front = [*DATASETS, "sex", "HT", *rr_columns]
+    front = [*DATASETS, "sex", "LVH", *rr_columns]
     table = table[front + [column for column in table.columns if column not in front]]
     print(
         f"{int(table['rim_change_pct'].notna().sum())} of {len(table)} subjects have a smoothed mesh map for the rim."
@@ -415,7 +415,7 @@ if __name__ == "__main__":
         print(summary.round(3).to_string(index=False))
         print(correlations.round(3).to_string(index=False))
 
-    table_folder = Path(root) / HT_FOLDER
+    table_folder = Path(root) / LVH_FOLDER
     table_folder.mkdir(parents=True, exist_ok=True)
     table.to_csv(table_folder / f"{name}.csv", index=False)
     summary.to_csv(table_folder / f"{name}_summary.csv", index=False)

@@ -1,6 +1,6 @@
 #################################################################################################################################################
 # This script makes the group maps of the change in LV wall thickness from baseline to 10-year follow-up: the mean and the median over
-# the subjects of each group, for women and men with and without HT (the HT class of the CGPS1 scan), as bullseye plots. No smoothing
+# the subjects of each group, for women and men with and without LVH (the LVH class of the CGPS1 scan), as bullseye plots. No smoothing
 # is added; each subject's map is already smoothed on the mesh.
 # Two figures with the same layout (top row mean, bottom row median, one column per group), each on its own colour scale:
 #   1. the mesh method, in %: each subject's relative change, 100 * (CGPS10 - CGPS1) / CGPS1, after Gaussian smoothing on the mesh
@@ -11,8 +11,8 @@
 #      (bullseye_quarter_distribution.py, no registration), mean and median per quarter over the subjects.
 # A cell or quarter with data in less than --coverage (default 50%) of the group's subjects is grey. The mesh method underestimates
 # thickening in the basal septum (diagnose_segment_bias.py), so trust the quarter method where the two differ there.
-# It needs bullseye_smooth_delta.py --all --fwhm-mm <F> and bullseye_quarter_distribution.py --all to have run, the HT classes in
-# <PROJECT_ROOT>/df/repeated_measures/CGPS1_HT.csv (ht_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
+# It needs bullseye_smooth_delta.py --all --fwhm-mm <F> and bullseye_quarter_distribution.py --all to have run, the LVH classes in
+# <PROJECT_ROOT>/df/repeated_measures/CGPS1_LVH.csv (lvh_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
 # The figures, the quarter group table, the group maps (npz) and the number of subjects per group are saved in
 # <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
 # e.g. uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8
@@ -43,9 +43,9 @@ from bullseye_mesh_delta import CMAP, FIGURE_FOLDER, draw_image, load_polar, pol
 from bullseye_quarter_distribution import PERCENTILES, QUARTERS, draw_quarters  # noqa: E402
 from bullseye_quarter_distribution import RUN_NAME as QUARTER_RUN_NAME  # noqa: E402
 from bullseye_quarter_distribution import TABLE_FILE as QUARTER_TABLE  # noqa: E402
-from bullseye_segment_delta import HT_TITLES, PANELS  # noqa: E402
+from bullseye_segment_delta import LVH_TITLES, PANELS  # noqa: E402
 from bullseye_smooth_delta import polar_name  # noqa: E402
-from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
 from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
@@ -67,16 +67,16 @@ STATISTICS = {"mean": "Mean", "median": "Median"}
 FIGURE_NAME = "bullseye_group"
 
 
-def subject_classes(pairs: pd.DataFrame, summaries: dict[str, pd.DataFrame], ht: pd.DataFrame) -> pd.DataFrame:
-    """Sex and HT class of every linked subject.
+def subject_classes(pairs: pd.DataFrame, summaries: dict[str, pd.DataFrame], lvh: pd.DataFrame) -> pd.DataFrame:
+    """Sex and LVH class of every linked subject.
 
     Args:
         pairs: One row per subject with the ids in ``CGPS1`` and ``CGPS10``.
         summaries: Dataset name to its patient summary, with ``patient_id`` and ``sex``.
-        ht: One row per CGPS1 patient with ``patient_id`` and ``HT``, from ht_classifier.py.
+        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
-        ``pairs`` with ``sex`` (0 = man, 1 = woman; from CGPS1, else CGPS10) and ``HT`` (of the CGPS1 scan).
+        ``pairs`` with ``sex`` (0 = man, 1 = woman; from CGPS1, else CGPS10) and ``LVH`` (of the CGPS1 scan).
     """
     table = pairs[list(DATASETS)].drop_duplicates().reset_index(drop=True)
     sex = pd.Series(pd.NA, index=table.index, dtype="Float64")
@@ -84,19 +84,19 @@ def subject_classes(pairs: pd.DataFrame, summaries: dict[str, pd.DataFrame], ht:
         codes = summary.drop_duplicates("patient_id").set_index("patient_id")["sex"].astype("Float64")
         sex = sex.fillna(table[dataset].map(codes).astype("Float64"))
     table["sex"] = sex
-    classes = ht.drop_duplicates("patient_id").set_index("patient_id")["HT"].astype("boolean")
-    table["HT"] = table["CGPS1"].map(classes).astype("boolean")
+    classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
+    table["LVH"] = table["CGPS1"].map(classes).astype("boolean")
     return table
 
 
-def group_title(ht: bool, sex: str) -> str:
-    """Title of a group, e.g. ``Women with HT``."""
-    return f"{SEX_TITLES[sex]} {HT_TITLES[ht]}"
+def group_title(lvh: bool, sex: str) -> str:
+    """Title of a group, e.g. ``Women with LVH``."""
+    return f"{SEX_TITLES[sex]} {LVH_TITLES[lvh]}"
 
 
-def in_group(classes: pd.DataFrame, ht: bool, sex: str) -> pd.DataFrame:
-    """The subjects of one HT class and sex."""
-    return classes[(classes["HT"] == ht) & (classes["sex"] == SEX_CODES[sex])]
+def in_group(classes: pd.DataFrame, lvh: bool, sex: str) -> pd.DataFrame:
+    """The subjects of one LVH class and sex."""
+    return classes[(classes["LVH"] == lvh) & (classes["sex"] == SEX_CODES[sex])]
 
 
 def subject_image(cgps1: str, cgps10: str, run_folder: Path, name: str) -> dict:
@@ -195,15 +195,15 @@ if __name__ == "__main__":
     suffix = match_suffix(args.match)
     quarter_folder = Path(run_output_dir(root, QUARTER_RUN_NAME, AORTA_EXCLUSION_MM))
     links = read_ids(Path(root) / "df" / LINKS_FILE, list(DATASETS))
-    ht = read_ids(Path(root) / HT_FOLDER / HT_FILE, ["patient_id"])
+    lvh = read_ids(Path(root) / LVH_FOLDER / LVH_FILE, ["patient_id"])
     summaries = {
         dataset: read_ids(Path(run_output_dir(root, dataset, AORTA_EXCLUSION_MM)) / PATIENT_SUMMARY, ["patient_id"])
         for dataset in DATASETS
     }
-    classes = subject_classes(links, summaries, ht)
-    unclassified = classes["HT"].isna() | classes["sex"].isna()
+    classes = subject_classes(links, summaries, lvh)
+    unclassified = classes["LVH"].isna() | classes["sex"].isna()
     if unclassified.any():
-        print(f"[WARN] {int(unclassified.sum())} linked subjects without an HT class or sex are left out.")
+        print(f"[WARN] {int(unclassified.sum())} linked subjects without an LVH class or sex are left out.")
     classes = classes[~unclassified]
 
     name = polar_name(args.fwhm_mm)
@@ -218,9 +218,9 @@ if __name__ == "__main__":
     column = f"P{args.percentile}_change_mm"
 
     mesh_maps, quarter_maps, mesh_counts, quarter_counts, rows = {}, {}, {}, {}, []
-    for ht_class, sex in PANELS:
-        title = group_title(ht_class, sex)
-        group = in_group(classes, ht_class, sex)
+    for lvh_class, sex in PANELS:
+        title = group_title(lvh_class, sex)
+        group = in_group(classes, lvh_class, sex)
         stack = np.array([images[pair] for pair in pair_list(group) if pair in images])
         mesh_maps[title] = summarise_stack(stack, args.coverage)
         mesh_counts[title] = len(stack)
@@ -230,7 +230,7 @@ if __name__ == "__main__":
         rows.append(
             {
                 "group": title,
-                "HT": ht_class,
+                "LVH": lvh_class,
                 "sex": sex,
                 "n_classified": len(group),
                 "n_mesh": len(stack),

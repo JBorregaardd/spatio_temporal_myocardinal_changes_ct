@@ -24,17 +24,17 @@ def test_segment_and_group_changes() -> None:
         "CGPS1": pd.DataFrame({"patient_id": ["01", "02", "03"], "sex": [1, np.nan, 0]}),
         "CGPS10": pd.DataFrame({"patient_id": ["11", "12"], "sex": [1, 0]}),
     }
-    ht = pd.DataFrame({"patient_id": ["01", "02", "03"], "HT": [True, False, True]})
+    lvh = pd.DataFrame({"patient_id": ["01", "02", "03"], "LVH": [True, False, True]})
 
-    changes = segment_changes(segments, summaries, links, ht)
+    changes = segment_changes(segments, summaries, links, lvh)
     assert len(changes) == 2 * len(SEGMENTS)
     assert changes["change_pct"].tolist() == pytest.approx([10.0] * len(changes))
     assert changes.groupby("CGPS1")["sex"].first().tolist() == [1, 0]
-    assert changes.groupby("CGPS1")["HT"].first().tolist() == [True, False]
+    assert changes.groupby("CGPS1")["LVH"].first().tolist() == [True, False]
 
     summary = group_changes(changes)
     assert len(summary) == len(PANELS) * len(SEGMENTS)
-    women_ht = summary[summary["HT"] & (summary["sex"] == "female")]
-    assert women_ht["n"].tolist() == [1] * len(SEGMENTS)
-    assert women_ht["mean_change_pct"].tolist() == pytest.approx([10.0] * len(SEGMENTS))
-    assert summary[summary["HT"] & (summary["sex"] == "male")]["n"].sum() == 0
+    women_lvh = summary[summary["LVH"] & (summary["sex"] == "female")]
+    assert women_lvh["n"].tolist() == [1] * len(SEGMENTS)
+    assert women_lvh["mean_change_pct"].tolist() == pytest.approx([10.0] * len(SEGMENTS))
+    assert summary[summary["LVH"] & (summary["sex"] == "male")]["n"].sum() == 0

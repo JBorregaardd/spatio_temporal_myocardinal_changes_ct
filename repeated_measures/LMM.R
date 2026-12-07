@@ -1,16 +1,16 @@
 #######################################################################################################################
 # This script fits a linear mixed model (LMM) of one patient summary measurement, by default lvm_average_thickness_mm,
 # for the subjects scanned in CGPS1 (baseline) and CGPS10 (10-year follow-up):
-#     value ~ time * HT * sex + age_c + (1 | subject)
-# time is 0 at CGPS1 and 1 at CGPS10, HT is the hypertrophy class of the subject's CGPS1 scan
-# (df/repeated_measures/CGPS1_HT.csv, made by ht_classifier.py), sex is from CGPS1 (else CGPS10) and age_c is the CGPS1
+#     value ~ time * LVH * sex + age_c + (1 | subject)
+# time is 0 at CGPS1 and 1 at CGPS10, LVH is the hypertrophy class of the subject's CGPS1 scan
+# (df/repeated_measures/CGPS1_LVH.csv, made by lvh_classifier.py), sex is from CGPS1 (else CGPS10) and age_c is the CGPS1
 # age centred on its mean. The random intercept models that the two scans of a subject are correlated. The time terms
-# answer: does the measurement change (time), does the change differ between HT and no HT (time:HT) and does that
-# difference differ between women and men (time:HT:sex).
+# answer: does the measurement change (time), does the change differ between LVH and no LVH (time:LVH) and does that
+# difference differ between women and men (time:LVH:sex).
 # Linked subjects with a value at only one examination are kept, as the LMM can use them (missing at random). With
 # --dropouts the CGPS1 subjects not in the links table are added with their baseline value only.
 # As a sensitivity analysis the subjects with both values are also fitted with an ANCOVA:
-# CGPS10 ~ CGPS1 + HT * sex + age_c. As HT is defined from the CGPS1 thickness, the change in thickness is affected by
+# CGPS10 ~ CGPS1 + LVH * sex + age_c. As LVH is defined from the CGPS1 thickness, the change in thickness is affected by
 # regression to the mean, and the LMM (change scores) and the ANCOVA can disagree (Lord's paradox).
 # The values are read from output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv of each dataset and the
 # subjects are linked by df/CGPS1_CGPS10_links.csv. The tables are saved in df/repeated_measures/LMM_<measurement>_*.csv
@@ -20,9 +20,9 @@
 suppressPackageStartupMessages(library(nlme))
 
 DATASETS <- c("CGPS1", "CGPS10")
-HT_LEVELS <- c("No HT", "HT")
+LVH_LEVELS <- c("No LVH", "LVH")
 SEX_LEVELS <- c("Men", "Women")
-FIXED <- value ~ time * HT * sex + age_c
+FIXED <- value ~ time * LVH * sex + age_c
 
 #' Project root: the parent of the folder this script is in.
 #'
@@ -78,11 +78,11 @@ read_summary <- function(root, dataset, aorta_exclusion_mm) {
 #'
 #' @param summaries Named list (CGPS1, CGPS10) of patient summaries.
 #' @param links Data frame with the patient ids in the columns CGPS1 and CGPS10.
-#' @param ht Data frame with patient_id and HT of the CGPS1 patients.
+#' @param lvh Data frame with patient_id and LVH of the CGPS1 patients.
 #' @param measurement Column of the measurement.
 #' @param dropouts Add the CGPS1 subjects not in the links table.
-#' @return Data frame with subject, time, value, HT, sex, age and linked (the subject is in the links table).
-long_table <- function(summaries, links, ht, measurement, dropouts) {
+#' @return Data frame with subject, time, value, LVH, sex, age and linked (the subject is in the links table).
+long_table <- function(summaries, links, lvh, measurement, dropouts) {
   subjects <- unique(links[, DATASETS])
   subjects$linked <- TRUE
   if (dropouts) {
@@ -94,18 +94,18 @@ long_table <- function(summaries, links, ht, measurement, dropouts) {
   baseline <- summaries$CGPS1[match(subjects$CGPS1, summaries$CGPS1$patient_id), ]
   follow_up <- summaries$CGPS10[match(subjects$CGPS10, summaries$CGPS10$patient_id), ]
   sex <- ifelse(is.na(baseline$sex), follow_up$sex, baseline$sex)
-  ht_class <- as.character(ht$HT[match(subjects$CGPS1, ht$patient_id)])
-  ht_class <- ifelse(toupper(ht_class) == "TRUE", "HT", ifelse(toupper(ht_class) == "FALSE", "No HT", NA))
+  lvh_class <- as.character(lvh$LVH[match(subjects$CGPS1, lvh$patient_id)])
+  lvh_class <- ifelse(toupper(lvh_class) == "TRUE", "LVH", ifelse(toupper(lvh_class) == "FALSE", "No LVH", NA))
 
   rows <- lapply(seq_along(DATASETS), function(i) {
     values <- if (i == 1) baseline[[measurement]] else follow_up[[measurement]]
-    data.frame(subject = subjects$subject, time = i - 1, value = values, HT = ht_class,
+    data.frame(subject = subjects$subject, time = i - 1, value = values, LVH = lvh_class,
                sex = ifelse(sex == 1, "Women", ifelse(sex == 0, "Men", NA)), age = baseline$age,
                linked = subjects$linked)
   })
   data <- do.call(rbind, rows)
   data <- data[!is.na(data$value), ]
-  data$HT <- factor(data$HT, levels = HT_LEVELS)
+  data$LVH <- factor(data$LVH, levels = LVH_LEVELS)
   data$sex <- factor(data$sex, levels = SEX_LEVELS)
   data
 }
@@ -128,11 +128,11 @@ linear_contrasts <- function(fit, contrasts) {
              ci_high = estimate + qt(0.975, df) * se, row.names = NULL)
 }
 
-#' Model matrix rows of the fixed effects for each HT class, sex and time, at the mean age.
+#' Model matrix rows of the fixed effects for each LVH class, sex and time, at the mean age.
 #'
 #' @return Data frame of the grid and the matching model matrix in the attribute "X".
 design_grid <- function() {
-  grid <- expand.grid(time = 0:1, HT = factor(HT_LEVELS, levels = HT_LEVELS),
+  grid <- expand.grid(time = 0:1, LVH = factor(LVH_LEVELS, levels = LVH_LEVELS),
                       sex = factor(SEX_LEVELS, levels = SEX_LEVELS))
   grid$age_c <- 0
   attr(grid, "X") <- model.matrix(delete.response(terms(FIXED)), grid)
@@ -145,20 +145,20 @@ design_grid <- function() {
 #' @return Matrix with one named row per contrast.
 change_contrasts <- function(grid) {
   X <- attr(grid, "X")
-  row_of <- function(time, ht, sex) X[grid$time == time & grid$HT == ht & grid$sex == sex, ]
-  change <- function(ht, sex) row_of(1, ht, sex) - row_of(0, ht, sex)
+  row_of <- function(time, lvh, sex) X[grid$time == time & grid$LVH == lvh & grid$sex == sex, ]
+  change <- function(lvh, sex) row_of(1, lvh, sex) - row_of(0, lvh, sex)
   rows <- list()
   for (sex in SEX_LEVELS) {
-    for (ht in HT_LEVELS) {
-      rows[[sprintf("Change, %s, %s", sex, ht)]] <- change(ht, sex)
+    for (lvh in LVH_LEVELS) {
+      rows[[sprintf("Change, %s, %s", sex, lvh)]] <- change(lvh, sex)
     }
   }
   for (sex in SEX_LEVELS) {
-    rows[[sprintf("Change HT - change no HT, %s", sex)]] <- change("HT", sex) - change("No HT", sex)
-    rows[[sprintf("Baseline HT - baseline no HT, %s", sex)]] <- row_of(0, "HT", sex) - row_of(0, "No HT", sex)
+    rows[[sprintf("Change LVH - change no LVH, %s", sex)]] <- change("LVH", sex) - change("No LVH", sex)
+    rows[[sprintf("Baseline LVH - baseline no LVH, %s", sex)]] <- row_of(0, "LVH", sex) - row_of(0, "No LVH", sex)
   }
-  rows[["(Change HT - change no HT), women - men"]] <-
-    (change("HT", "Women") - change("No HT", "Women")) - (change("HT", "Men") - change("No HT", "Men"))
+  rows[["(Change LVH - change no LVH), women - men"]] <-
+    (change("LVH", "Women") - change("No LVH", "Women")) - (change("LVH", "Men") - change("No LVH", "Men"))
   do.call(rbind, rows)
 }
 
@@ -167,10 +167,10 @@ change_contrasts <- function(grid) {
 #' @param data Long table from long_table.
 #' @return Data frame with the coefficients, standard errors, t-tests, p-values and 95% confidence intervals.
 ancova <- function(data) {
-  wide <- reshape(data[, c("subject", "time", "value", "HT", "sex", "age_c")],
-                  idvar = c("subject", "HT", "sex", "age_c"), timevar = "time", direction = "wide")
+  wide <- reshape(data[, c("subject", "time", "value", "LVH", "sex", "age_c")],
+                  idvar = c("subject", "LVH", "sex", "age_c"), timevar = "time", direction = "wide")
   wide <- wide[complete.cases(wide), ]
-  fit <- lm(value.1 ~ value.0 + HT * sex + age_c, data = wide)
+  fit <- lm(value.1 ~ value.0 + LVH * sex + age_c, data = wide)
   coefficients <- summary(fit)$coefficients
   intervals <- confint(fit)
   data.frame(term = rownames(coefficients), estimate = coefficients[, 1], se = coefficients[, 2],
@@ -178,33 +178,33 @@ ancova <- function(data) {
              n = nrow(wide), row.names = NULL)
 }
 
-#' Plot of the model estimated means with 95% confidence intervals per examination, HT class and sex.
+#' Plot of the model estimated means with 95% confidence intervals per examination, LVH class and sex.
 #'
-#' One panel per sex with a line per HT class from CGPS1 to CGPS10, drawn with base R graphics on the open device.
+#' One panel per sex with a line per LVH class from CGPS1 to CGPS10, drawn with base R graphics on the open device.
 #'
-#' @param means Data frame with time, HT, sex, estimate, ci_low and ci_high.
+#' @param means Data frame with time, LVH, sex, estimate, ci_low and ci_high.
 #' @param measurement Name of the measurement for the axis label.
 means_plot <- function(means, measurement) {
-  colours <- c("No HT" = "#1f77b4", "HT" = "#d62728")
-  offsets <- c("No HT" = -0.04, "HT" = 0.04)
+  colours <- c("No LVH" = "#1f77b4", "LVH" = "#d62728")
+  offsets <- c("No LVH" = -0.04, "LVH" = 0.04)
   ylim <- range(means$ci_low, means$ci_high)
   ylim[2] <- ylim[2] + 0.25 * diff(ylim)
   par(mfrow = c(1, length(SEX_LEVELS)), mar = c(3, 4.5, 2, 1), oma = c(0, 0, 3.5, 0))
   for (sex in SEX_LEVELS) {
     plot(NA, xlim = c(-0.3, 1.3), ylim = ylim, xaxt = "n", xlab = "", ylab = measurement, main = sex)
     axis(1, at = 0:1, labels = DATASETS)
-    for (ht in HT_LEVELS) {
-      group <- means[means$sex == sex & means$HT == ht, ]
+    for (lvh in LVH_LEVELS) {
+      group <- means[means$sex == sex & means$LVH == lvh, ]
       group <- group[order(group$time), ]
-      x <- group$time + offsets[[ht]]
-      lines(x, group$estimate, col = colours[[ht]], lwd = 2)
-      points(x, group$estimate, col = colours[[ht]], pch = 16)
-      arrows(x, group$ci_low, x, group$ci_high, angle = 90, code = 3, length = 0.04, col = colours[[ht]])
+      x <- group$time + offsets[[lvh]]
+      lines(x, group$estimate, col = colours[[lvh]], lwd = 2)
+      points(x, group$estimate, col = colours[[lvh]], pch = 16)
+      arrows(x, group$ci_low, x, group$ci_high, angle = 90, code = 3, length = 0.04, col = colours[[lvh]])
     }
-    legend("topleft", legend = HT_LEVELS, col = colours[HT_LEVELS], lwd = 2, pch = 16, bty = "n")
+    legend("topleft", legend = LVH_LEVELS, col = colours[LVH_LEVELS], lwd = 2, pch = 16, bty = "n")
   }
   mtext(sprintf("LMM estimated means of %s (95%% CI)", measurement), outer = TRUE, line = 2, cex = 1.1, font = 2)
-  mtext("At the mean baseline age; HT class from the CGPS1 scan", outer = TRUE, line = 0.7, cex = 0.85)
+  mtext("At the mean baseline age; LVH class from the CGPS1 scan", outer = TRUE, line = 0.7, cex = 0.85)
 }
 
 if (sys.nframe() == 0) {
@@ -213,15 +213,15 @@ if (sys.nframe() == 0) {
   measurement <- options$measurement
 
   links_path <- file.path(root, "df", "CGPS1_CGPS10_links.csv")
-  ht_path <- file.path(root, "df", "repeated_measures", "CGPS1_HT.csv")
+  lvh_path <- file.path(root, "df", "repeated_measures", "CGPS1_LVH.csv")
   if (!file.exists(links_path)) {
     stop(sprintf("Links table not found: %s\nRun comparative_analysis/compare.py first.", links_path))
   }
-  if (!file.exists(ht_path)) {
-    stop(sprintf("HT classes not found: %s\nRun repeated_measures/ht_classifier.py first.", ht_path))
+  if (!file.exists(lvh_path)) {
+    stop(sprintf("LVH classes not found: %s\nRun repeated_measures/lvh_classifier.py first.", lvh_path))
   }
   links <- read.csv(links_path, colClasses = c(CGPS1 = "character", CGPS10 = "character"))
-  ht <- read.csv(ht_path, colClasses = c(patient_id = "character", HT = "character"))
+  lvh <- read.csv(lvh_path, colClasses = c(patient_id = "character", LVH = "character"))
   summaries <- setNames(lapply(DATASETS, function(dataset) read_summary(root, dataset, options$aorta_exclusion_mm)),
                         DATASETS)
   for (dataset in DATASETS) {
@@ -230,10 +230,10 @@ if (sys.nframe() == 0) {
     }
   }
 
-  data <- long_table(summaries, links, ht, measurement, options$dropouts)
-  incomplete <- !complete.cases(data[, c("HT", "sex", "age")])
+  data <- long_table(summaries, links, lvh, measurement, options$dropouts)
+  incomplete <- !complete.cases(data[, c("LVH", "sex", "age")])
   if (any(incomplete)) {
-    cat(sprintf("[WARN] %d subjects without HT class, sex or age are left out.\n",
+    cat(sprintf("[WARN] %d subjects without LVH class, sex or age are left out.\n",
                 length(unique(data$subject[incomplete]))))
   }
   data <- data[!incomplete, ]
@@ -241,7 +241,7 @@ if (sys.nframe() == 0) {
   scans <- table(data$subject)
   cat(sprintf("%d subjects: %d with both examinations, %d with one (%d not linked).\n", length(scans), sum(scans == 2),
               sum(scans == 1), length(unique(data$subject[!data$linked]))))
-  print(with(unique(data[, c("subject", "HT", "sex")]), table(HT, sex)))
+  print(with(unique(data[, c("subject", "LVH", "sex")]), table(LVH, sex)))
 
   fit <- lme(FIXED, random = ~ 1 | subject, data = data, method = "REML")
   cat("\nFixed effects:\n")
@@ -260,7 +260,7 @@ if (sys.nframe() == 0) {
   print(contrasts, digits = 3)
 
   sensitivity <- ancova(data)
-  cat(sprintf("\nANCOVA, CGPS10 ~ CGPS1 + HT * sex + age_c (n = %d):\n", sensitivity$n[1]))
+  cat(sprintf("\nANCOVA, CGPS10 ~ CGPS1 + LVH * sex + age_c (n = %d):\n", sensitivity$n[1]))
   print(sensitivity[, -ncol(sensitivity)], digits = 3)
 
   table_folder <- file.path(root, "df", "repeated_measures")

@@ -1,10 +1,10 @@
 #################################################################################################################################################
 # This script makes a spaghetti plot of one measurement, by default the LV myocardial mass (lvm_g), for the subjects scanned in both CGPS1
 # (baseline) and CGPS10 (10-year follow-up), one plot for women and one for men. Each subject is a line from the baseline to the follow-up
-# value, drawn as a faint line coloured by the HT class of the subject's CGPS1 scan in df/repeated_measures/CGPS1_HT.csv (made
-# by ht_classifier.py; CGPS10 is not used for the colour). Only subjects with a value at both examinations and an HT class are plotted,
+# value, drawn as a faint line coloured by the LVH class of the subject's CGPS1 scan in df/repeated_measures/CGPS1_LVH.csv (made
+# by lvh_classifier.py; CGPS10 is not used for the colour). Only subjects with a value at both examinations and an LVH class are plotted,
 # and the script prints how many of the linked subjects are left out and why.
-# The mean of each HT class is drawn on top as a thick line, with its 95% confidence interval (t distribution) as a shaded band.
+# The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval (t distribution) as a shaded band.
 # The per-patient values are read from <run folder>/statistics/statistics_patient_summary.csv of each dataset, e.g.
 # output/CGPS10_0mm/statistics/statistics_patient_summary.csv, so run main_statistics_df.py for both datasets first.
 # The subjects are linked by <df>/CGPS1_CGPS10_links.csv, made by comparative_analysis/compare.py.
@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 
 from main_all_df import ROW_LABELS, SEX_CODES  # noqa: E402
-from ht_classifier import HT_FILE, HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
 
 DATASETS = {"CGPS1": "Baseline", "CGPS10": "10-year follow-up"}
@@ -37,7 +37,7 @@ LINKS_FILE = "CGPS1_CGPS10_links.csv"
 PATIENT_SUMMARY = os.path.join("statistics", "statistics_patient_summary.csv")
 OUTPUT_FOLDER = os.path.join("reports", "figures", "repeated_measures")
 SEX_TITLES = {"male": "Men", "female": "Women"}
-HT_STYLES = {False: ("No HT", "#1f77b4"), True: ("HT", "#d62728")}
+LVH_STYLES = {False: ("No LVH", "#1f77b4"), True: ("LVH", "#d62728")}
 PATIENT_ALPHA = 0.12
 
 
@@ -156,31 +156,31 @@ def paired_values(summaries: dict[str, pd.DataFrame], links: pd.DataFrame, measu
     return pd.concat(rows, ignore_index=True)
 
 
-def add_ht(data: pd.DataFrame, ht: pd.DataFrame) -> pd.DataFrame:
-    """Add the HT class of each subject's CGPS1 scan to the long table; CGPS10 is not used.
+def add_lvh(data: pd.DataFrame, lvh: pd.DataFrame) -> pd.DataFrame:
+    """Add the LVH class of each subject's CGPS1 scan to the long table; CGPS10 is not used.
 
     Args:
         data: Long table from ``paired_values``.
-        ht: One row per CGPS1 patient with ``patient_id`` and ``HT``, from ht_classifier.py.
+        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
-        ``data`` with the column ``HT`` on both rows of each subject, missing if the CGPS1 scan has no class.
+        ``data`` with the column ``LVH`` on both rows of each subject, missing if the CGPS1 scan has no class.
     """
-    classes = ht.drop_duplicates("patient_id").set_index("patient_id")["HT"].astype("boolean")
+    classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
     cgps1_ids = data["subject"].map(data.loc[data["dataset"] == "CGPS1"].set_index("subject")["patient_id"])
-    return data.assign(HT=cgps1_ids.map(classes).astype("boolean"))
+    return data.assign(LVH=cgps1_ids.map(classes).astype("boolean"))
 
 
 def spaghetti_plot(
     data: pd.DataFrame, label: str, group: str = "", ylim: tuple[float, float] | None = None
 ) -> plt.Figure:
-    """Spaghetti plot with one faint line per subject from baseline to follow-up, coloured by HT.
+    """Spaghetti plot with one faint line per subject from baseline to follow-up, coloured by LVH.
 
-    The mean of each HT class is drawn on top as a thick line, with its 95% confidence interval as a lightly shaded
+    The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval as a lightly shaded
     band with thin lines at its bounds.
 
     Args:
-        data: Long table from ``add_ht`` with a ``True``/``False`` HT class for every subject.
+        data: Long table from ``add_lvh`` with a ``True``/``False`` LVH class for every subject.
         label: Axis label of the measurement, e.g. ``Mass (g)``.
         group: Name of the subjects in the title, e.g. ``Women``; empty for all subjects.
         ylim: Limits of the y axis, e.g. the same for the plots of women and men; automatic if not given.
@@ -193,8 +193,8 @@ def spaghetti_plot(
 
     fig, ax = plt.subplots(figsize=(5, 6))
     handles, labels = [], []
-    for ht, (name, colour) in HT_STYLES.items():
-        subjects = data[data["HT"] == ht]
+    for lvh, (name, colour) in LVH_STYLES.items():
+        subjects = data[data["LVH"] == lvh]
         wide = subjects.pivot(index="subject", columns="dataset", values="value")[list(DATASETS)]
         if wide.empty:
             continue
@@ -227,8 +227,8 @@ if __name__ == "__main__":
                         help="Column of the patient summary to plot (default: lvm_g).")
     parser.add_argument("--output-dir", default=None,
                         help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
-    parser.add_argument("--ht", default=None,
-                        help=f"HT classes of the CGPS1 patients (default: <PROJECT_ROOT>/{HT_FOLDER}/{HT_FILE}).")
+    parser.add_argument("--lvh", default=None,
+                        help=f"LVH classes of the CGPS1 patients (default: <PROJECT_ROOT>/{LVH_FOLDER}/{LVH_FILE}).")
     parser.add_argument("--figure-dir", default=None,
                         help=f"Folder of the plots and the table (default: <PROJECT_ROOT>/{OUTPUT_FOLDER}).")
     args = parser.parse_args()
@@ -255,13 +255,13 @@ if __name__ == "__main__":
     if data.empty:
         raise SystemExit("No subjects with a value at both examinations.")
 
-    ht_path = Path(args.ht) if args.ht else Path(root) / HT_FOLDER / HT_FILE
-    if not ht_path.is_file():
-        raise SystemExit(f"HT classes not found: {ht_path}\nRun repeated_measures/ht_classifier.py first.")
-    data = add_ht(data, read_ids(ht_path, ["patient_id"]))
-    missing_ht = data.loc[data["HT"].isna(), "subject"].nunique()
-    if missing_ht:
-        print(f"[WARN] {missing_ht} subjects without an HT class for their CGPS1 scan are left out of the plots.")
+    lvh_path = Path(args.lvh) if args.lvh else Path(root) / LVH_FOLDER / LVH_FILE
+    if not lvh_path.is_file():
+        raise SystemExit(f"LVH classes not found: {lvh_path}\nRun repeated_measures/lvh_classifier.py first.")
+    data = add_lvh(data, read_ids(lvh_path, ["patient_id"]))
+    missing_lvh = data.loc[data["LVH"].isna(), "subject"].nunique()
+    if missing_lvh:
+        print(f"[WARN] {missing_lvh} subjects without an LVH class for their CGPS1 scan are left out of the plots.")
 
     output_folder = Path(args.figure_dir) if args.figure_dir else Path(root) / OUTPUT_FOLDER
     output_folder.mkdir(parents=True, exist_ok=True)
@@ -273,7 +273,7 @@ if __name__ == "__main__":
     if missing_sex:
         print(f"[WARN] {missing_sex} subjects without sex are left out of the plots.")
     for sex, code in SEX_CODES.items():
-        group = data[(data["sex"] == code) & data["HT"].notna()]
+        group = data[(data["sex"] == code) & data["LVH"].notna()]
         if group.empty:
             print(f"[WARN] No {sex} subjects, no plot made.")
             continue

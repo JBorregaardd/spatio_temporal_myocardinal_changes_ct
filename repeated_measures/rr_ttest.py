@@ -20,7 +20,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
 
-from ht_classifier import HT_FOLDER  # noqa: E402
+from lvh_classifier import LVH_FOLDER  # noqa: E402
 from pipeline import load_environment  # noqa: E402
 from spaghetti_plot import DATASETS, LINKS_FILE, read_ids  # noqa: E402
 
@@ -94,7 +94,7 @@ if __name__ == "__main__":
         f"95% CI [{row['ci_low']:.2f}, {row['ci_high']:.2f}], t = {row['t']:.2f}, p = {row['p']:.3g}"
     )
 
-    output_folder = Path(root) / HT_FOLDER
+    output_folder = Path(root) / LVH_FOLDER
     output_folder.mkdir(parents=True, exist_ok=True)
     result.to_csv(output_folder / TTEST_FILE, index=False)
     print(f"Result saved to: {output_folder / TTEST_FILE}")
