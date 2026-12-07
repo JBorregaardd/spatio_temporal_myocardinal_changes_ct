@@ -515,10 +515,10 @@ def dice(first: np.ndarray, second: np.ndarray) -> float:
     return float(2 * np.logical_and(first, second).sum() / total) if total else np.nan
 
 
-def deform(
-    fixed: sitk.Image, moving: sitk.Image, matrix: np.ndarray, points: np.ndarray, stiffness_mm: float = STIFFNESS_MM
-) -> tuple[np.ndarray, dict[str, float]]:
-    """Deformation of the rigidly registered CGPS10 label maps onto the CGPS1 ones, evaluated at CGPS1 points.
+def deformation_field(
+    fixed: sitk.Image, moving: sitk.Image, matrix: np.ndarray, stiffness_mm: float = STIFFNESS_MM
+) -> tuple[Grid, np.ndarray, dict[str, float]]:
+    """Deformation of the rigidly registered CGPS10 label maps onto the CGPS1 ones, on a grid around the CGPS1 LV.
 
     The labels of ``DEFORMABLE_LABELS`` (LV cavity, left atrium and aorta, not the myocardium) of both segmentations
     become signed distance maps on grids around the CGPS1 LV, from coarse to fine (``DEFORMABLE_LEVELS_MM``), which
@@ -528,12 +528,12 @@ def deform(
         fixed: CGPS1 heart-chambers segmentation.
         moving: CGPS10 heart-chambers segmentation.
         matrix: 4x4 rigid registration taking CGPS10 physical points to CGPS1 physical points.
-        points: (N, 3) CGPS1 physical points to evaluate the deformation at, e.g. the endocardial vertices.
         stiffness_mm: Gaussian width in mm of the smoothing of the deformation.
 
     Returns:
-        (N, 3) displacements in mm taking each point to its partner in the rigidly registered CGPS10 frame, and the
-        quality measures of ``DEFORMATION_QC``.
+        The finest grid, the (3, z, y, x) displacement field on it in mm along the grid's z, y and x axes, which takes
+        each CGPS1 point to its partner in the rigidly registered CGPS10 frame, and the LV cavity Dice before and after
+        the deformation and the smallest Jacobian determinant.
     """
     lower, direction, extent = region_box(fixed, ROI_MARGIN_MM)
     to_moving = affine_transform(np.linalg.inv(matrix))
@@ -549,15 +549,34 @@ def deform(
         field = demons(fixed_maps, moving_maps, spacing, iterations, stiffness_mm, start)
         previous = spacing
     cavity = list(DEFORMABLE_LABELS).index("LV cavity")
-    displacement = grid.displacement_at(field, points)
-    size = np.linalg.norm(displacement, axis=1)
     quality = {
         "cavity_dice_rigid": dice(fixed_maps[cavity] < 0, moving_maps[cavity] < 0),
         "cavity_dice_deformable": dice(fixed_maps[cavity] < 0, warp(moving_maps[cavity], field, spacing) < 0),
-        "deformation_median_mm": float(np.median(size)),
-        "deformation_p95_mm": float(np.percentile(size, 95)),
         "min_jacobian": min_jacobian(field, spacing),
     }
+    return grid, field, quality
+
+
+def deform(
+    fixed: sitk.Image, moving: sitk.Image, matrix: np.ndarray, points: np.ndarray, stiffness_mm: float = STIFFNESS_MM
+) -> tuple[np.ndarray, dict[str, float]]:
+    """The deformation of ``deformation_field`` evaluated at CGPS1 points.
+
+    Args:
+        fixed: CGPS1 heart-chambers segmentation.
+        moving: CGPS10 heart-chambers segmentation.
+        matrix: 4x4 rigid registration taking CGPS10 physical points to CGPS1 physical points.
+        points: (N, 3) CGPS1 physical points to evaluate the deformation at, e.g. the endocardial vertices.
+        stiffness_mm: Gaussian width in mm of the smoothing of the deformation.
+
+    Returns:
+        (N, 3) displacements in mm taking each point to its partner in the rigidly registered CGPS10 frame, and the
+        quality measures of ``DEFORMATION_QC``.
+    """
+    grid, field, quality = deformation_field(fixed, moving, matrix, stiffness_mm)
+    displacement = grid.displacement_at(field, points)
+    size = np.linalg.norm(displacement, axis=1)
+    quality |= {"deformation_median_mm": float(np.median(size)), "deformation_p95_mm": float(np.percentile(size, 95))}
     return displacement, quality
 
 

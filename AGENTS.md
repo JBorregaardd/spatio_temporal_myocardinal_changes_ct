@@ -89,9 +89,9 @@
     smallest Jacobian) go to `output/CGPS1_CGPS10_mesh_delta_deformable_0mm/`. It needs `CGPS1_SEGMENTATION_FOLDER`,
     `CGPS1_SEGMENTATION_PATTERN`, `CGPS10_SEGMENTATION_FOLDER` and `CGPS10_SEGMENTATION_PATTERN` in `.env` (see
     `.env.example`). `bullseye_mesh_delta.py`, `bullseye_smooth_delta.py`, `bullseye_group_mean.py`,
-    `compare_segment_methods.py`, `diagnose_segment_bias.py`, `match_distance.py`, `check_min_thickness.py` and
-    `myocardium_length.py` take the same `--match deformable` to read that run; their figures and tables get the suffix
-    `_deformable`. `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
+    `compare_segment_methods.py`, `diagnose_segment_bias.py`, `match_distance.py`, `check_min_thickness.py`,
+    `myocardium_length.py` and `slicer_overlay.py` take the same `--match deformable` to read that run; their figures
+    and tables get the suffix `_deformable`. `uv run repeated_measures/bullseye/bullseye_mesh_delta.py`
     projects the raw relative change of the difference meshes, 100 * (CGPS10 - CGPS1) / CGPS1 in %, into the CGPS1
     bullseye and plots it (vertices thinner than `MIN_THICKNESS_MM` at either examination have no value;
     `--keep-nifti` keeps the projection's NIfTI images); `uv run repeated_measures/bullseye/bullseye_smooth_delta.py
@@ -127,7 +127,12 @@
     registration in 3D Slicer, `uv run repeated_measures/bullseye/slicer_overlay.py --subjects <CGPS1 ids>` writes each
     subject's CGPS1 surfaces and the CGPS10 surfaces moved by ICP (myocardium, and endocardium with the thickness), the ICP
     as an ITK transform for the CGPS10 CT and a `load_in_slicer.py` to run in Slicer's Python console, to the subject's
-    `slicer/` folder in `output/CGPS1_CGPS10_mesh_delta_0mm/` (after `mesh_delta.py`). A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
+    `slicer/` folder in `output/CGPS1_CGPS10_mesh_delta_0mm/` (after `mesh_delta.py`). With `--match deformable`
+    (after `mesh_delta.py --match deformable`; needs the `CGPS1_`/`CGPS10_SEGMENTATION_*` variables) it computes each
+    subject's deformation again and also writes the CGPS10 surfaces after the ICP and the deformation (orange in Slicer)
+    and the deformation as an ITK displacement field, `CGPS10_deformation.h5`, under which the loader puts the ICP
+    transform so a CGPS10 CT is deformed too, to the subject's `slicer/` folder in
+    `output/CGPS1_CGPS10_mesh_delta_deformable_0mm/`. A linear mixed model, `value ~ time * HT * sex + age_c + (1 | subject)`, of one
     patient summary measurement is fitted in R (package `nlme`) with
     `Rscript repeated_measures/LMM.R --measurement lvm_average_thickness_mm` (add `--dropouts` to also use the CGPS1
     subjects without follow-up; needs only `nlme`, which comes with R); it prints and saves the change per HT class and sex, the HT and sex interactions and an
