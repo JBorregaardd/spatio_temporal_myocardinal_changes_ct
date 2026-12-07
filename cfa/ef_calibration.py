@@ -16,6 +16,9 @@
 #   linear        EF = a + b * EF_proxy
 #   linear_phase  EF = a + b * EF_proxy + c * p
 #   volumes       EDV = a + b * V_best, ESV = c + d * V_es + e * p, EF from the predicted EDV and ESV
+#   volumes_plus  as volumes, with the EDV also from the best phase's point in the R-R interval, LA volume and LV myocardium
+#                 volume (the gap EDV - V_best is mostly the atrial kick, which depends on where in diastole the best phase
+#                 falls, the atrium and the stiffness of the LV); all of them are measured in CGPS10 too
 # The performance is from 10-fold cross-validation grouped by patient (bias, limits of agreement, RMSE, MAE, r of the predicted vs true
 # EF) and the coefficients are fitted on all patients with a 95% CI from a patient bootstrap.
 # Patients whose curve is implausible (ES phase outside 15-60% or ED phase within 20-75%) are excluded; --min-ef excludes low true EF.
@@ -60,13 +63,15 @@ ED_PHASE_GAP = (20.0, 75.0)
 HEART_RATE_LIMITS = (30.0, 150.0)
 GRID_STEP = 5.0
 TIMINGS = ("own", "percent")
-MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes")
+MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes", "volumes_plus")
+EDV_FEATURES = ("v_best_ml", "best_phase_pct", "la_best_ml", "lvm_best_ml")
 COLORS = {
     "uncorrected": "#52514e",
     "paper": "#eb6834",
     "linear": "#2a78d6",
     "linear_phase": "#1baf7a",
     "volumes": "#6250d6",
+    "volumes_plus": "#eda100",
 }
 
 
@@ -142,12 +147,15 @@ def design_table(
 
     Returns:
         Rows with ``patient_id``, ``es_step`` (the ES phase or the shift), ``es_phase_pct``, ``weight``, ``v_best_ml``,
-        ``v_es_ml`` (grid LV volume at the ES phase, interpolated), ``edv_ml``, ``esv_ml``, ``ef_true`` and
-        ``ef_proxy`` (percent).
+        ``best_phase_pct``, ``la_best_ml`` and ``lvm_best_ml`` (LA and LV myocardium volume of the best phase; missing
+        without them), ``v_es_ml`` (grid LV volume at the ES phase, interpolated), ``edv_ml``, ``esv_ml``, ``ef_true``
+        and ``ef_proxy`` (percent).
     """
     grid = curves[(curves["series"] == "grid") & curves["lv_volume_ml"].notna()]
+    best = curves[curves["series"] == "best"].drop_duplicates("patient_id").set_index("patient_id")
     rows = []
     for patient in patients.itertuples():
+        best_row = best.loc[patient.patient_id] if patient.patient_id in best.index else pd.Series(dtype=float)
         curve = grid[grid["patient_id"] == patient.patient_id]
         steps = weights.index.to_numpy()
         phases = (patient.es_phase_pct + steps) % 100 if timing == "own" else steps
@@ -160,6 +168,9 @@ def design_table(
                     "es_phase_pct": phase,
                     "weight": weight,
                     "v_best_ml": patient.best_lv_volume_ml,
+                    "best_phase_pct": patient.best_phase_pct,
+                    "la_best_ml": best_row.get("la_volume_ml", np.nan),
+                    "lvm_best_ml": best_row.get("lvm_volume_ml", np.nan),
                     "v_es_ml": volume,
                     "edv_ml": patient.edv_ml,
                     "esv_ml": patient.esv_ml,
@@ -193,15 +204,22 @@ def fit_models(table: pd.DataFrame) -> dict[str, np.ndarray]:
         table: Rows from ``design_table``.
 
     Returns:
-        ``linear``: (a, b); ``linear_phase``: (a, b, c); ``volumes``: (a, b, c, d, e), see the script header.
+        ``linear``: (a, b); ``linear_phase``: (a, b, c); ``volumes``: (a, b, c, d, e); ``volumes_plus``: the EDV
+        intercept and the coefficients of ``EDV_FEATURES``, then the three ESV coefficients of ``volumes``.
     """
     w = table["weight"].to_numpy()
     edv = fit_wls(table[["v_best_ml"]].to_numpy(), table["edv_ml"].to_numpy(), w)
     esv = fit_wls(table[["v_es_ml", "es_phase_pct"]].to_numpy(), table["esv_ml"].to_numpy(), w)
+    features = list(EDV_FEATURES)
+    if set(features) <= set(table.columns) and table[features].notna().all().all():
+        edv_plus = fit_wls(table[features].to_numpy(), table["edv_ml"].to_numpy(), w)
+    else:
+        edv_plus = np.full(len(features) + 1, np.nan)
     return {
         "linear": fit_wls(table[["ef_proxy"]].to_numpy(), table["ef_true"].to_numpy(), w),
         "linear_phase": fit_wls(table[["ef_proxy", "es_phase_pct"]].to_numpy(), table["ef_true"].to_numpy(), w),
         "volumes": np.concatenate([edv, esv]),
+        "volumes_plus": np.concatenate([edv_plus, esv]),
     }
 
 
@@ -211,7 +229,7 @@ def predict(model: str, coefficients: dict[str, np.ndarray], table: pd.DataFrame
     Args:
         model: One of ``MODELS``.
         coefficients: Output of ``fit_models``; unused by ``uncorrected`` and ``paper``.
-        table: Rows with ``ef_proxy``, ``es_phase_pct``, ``v_best_ml`` and ``v_es_ml``.
+        table: Rows with ``ef_proxy``, ``es_phase_pct``, ``v_es_ml`` and the ``EDV_FEATURES``.
 
     Returns:
         The predictions.
@@ -226,8 +244,13 @@ def predict(model: str, coefficients: dict[str, np.ndarray], table: pd.DataFrame
         return c[0] + c[1] * proxy
     if model == "linear_phase":
         return c[0] + c[1] * proxy + c[2] * phase
-    edv = c[0] + c[1] * table["v_best_ml"].to_numpy()
-    esv = c[2] + c[3] * table["v_es_ml"].to_numpy() + c[4] * phase
+    if model == "volumes":
+        edv = c[0] + c[1] * table["v_best_ml"].to_numpy()
+        esv_coefficients = c[2:]
+    else:
+        edv = c[0] + table[list(EDV_FEATURES)].to_numpy() @ c[1 : 1 + len(EDV_FEATURES)]
+        esv_coefficients = c[1 + len(EDV_FEATURES) :]
+    esv = esv_coefficients[0] + esv_coefficients[1] * table["v_es_ml"].to_numpy() + esv_coefficients[2] * phase
     return (edv - esv) / edv * 100
 
 
@@ -300,6 +323,13 @@ def coefficient_table(table: pd.DataFrame, n_bootstrap: int, seed: int) -> pd.Da
         "linear": ["intercept", "ef_proxy"],
         "linear_phase": ["intercept", "ef_proxy", "es_phase_pct"],
         "volumes": ["edv_intercept", "edv_v_best", "esv_intercept", "esv_v_es", "esv_es_phase_pct"],
+        "volumes_plus": [
+            "edv_intercept",
+            *(f"edv_{feature.removesuffix('_ml')}" for feature in EDV_FEATURES),
+            "esv_intercept",
+            "esv_v_es",
+            "esv_es_phase_pct",
+        ],
     }
     estimates = fit_models(table)
     rng = np.random.default_rng(seed)

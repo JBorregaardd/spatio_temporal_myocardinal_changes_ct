@@ -2012,6 +2012,23 @@ def run_inference(
     return {valve: read_predictions(csv_path) for valve, csv_path in results.items()}
 
 
+def select_scans(scans: dict[str, str], ids: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Keep the scans whose id is one of ``ids`` or starts with one of them followed by ``_`` (a patient's phases).
+
+    Args:
+        scans: Scan id to CT path, as found in the images folder.
+        ids: Scan or patient ids.
+
+    Returns:
+        The selected scans in their original order, and the ids that matched no scan.
+    """
+    matches = {wanted: [scan for scan in scans if scan == wanted or scan.startswith(f"{wanted}_")] for wanted in ids}
+    chosen = {scan for found in matches.values() for scan in found}
+    return {scan: path for scan, path in scans.items() if scan in chosen}, [
+        w for w, found in matches.items() if not found
+    ]
+
+
 def classification_rows(scans: dict[str, str], predictions: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Combine the scans and the predictions of every valve into one row per scan.
 
@@ -2096,6 +2113,12 @@ def classify(
         None, help="Working folder for the planes, crops and predictions; default <VALVE_DATA_DIR>/classify/<run>."
     ),
     limit: int = typer.Option(0, help="Only classify the first N scans (0 classifies all)."),
+    scans_option: Optional[str] = typer.Option(
+        None,
+        "--scans",
+        help="Only these scan ids, or every scan of a patient id (<id>_*, e.g. CFA-2_0012); comma-separated or a "
+        "file with one per line. Without --run the run is named <default run>_scans.",
+    ),
     workers: int = typer.Option(
         min(8, os.cpu_count() or 1), min=1, help="Parallel processes for the valve planes and crops (~1 GB RAM each)."
     ),
@@ -2127,7 +2150,7 @@ def classify(
     segmentation_pattern = (
         segmentation_pattern or os.environ.get(f"{prefix}SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
     )
-    run_name = run or (env_prefix.upper() if env_prefix else image_dir.name)
+    run_name = run or (env_prefix.upper() if env_prefix else image_dir.name) + ("_scans" if scans_option else "")
     out_dir = Path(output).expanduser() if output else paths.data_dir / "classify" / run_name
     model_names = {"aortic": aortic_model, "mitral": mitral_model}
     models = {valve: select_experiment(paths, valve, model_names[valve]) for valve in valve_names}
@@ -2141,6 +2164,10 @@ def classify(
     require(paths.python, "Set up GloViTa first (REMOTE_TRAINING.md, step 3).")
 
     scans = valve_planes.find_scans(str(image_dir), image_pattern)
+    if scans_option:
+        scans, unmatched = select_scans(scans, read_scan_ids(scans_option))
+        if unmatched:
+            console.print(f"[yellow]No scan in {image_dir} for {', '.join(unmatched)}.[/yellow]")
     if limit > 0:
         scans = dict(list(scans.items())[:limit])
     if not scans:

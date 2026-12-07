@@ -19,6 +19,7 @@ from ef_calibration import (  # noqa: E402
     low_ef_table,
     own_es_offsets,
     performance,
+    predict,
     qc_patients,
 )
 
@@ -26,7 +27,7 @@ PHASES = np.arange(0, 100, 5.0)
 
 
 def synthetic_curves(n: int = 30, seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Cosine-shaped LV volume curves with ED at 0%, ES at 35% and a best phase at 75%."""
+    """Cosine-shaped LV volume curves with ED at 0%, ES at 35% and a best phase at 65-85% with LA and LVM volumes."""
     rng = np.random.default_rng(seed)
     curve_rows, patient_rows = [], []
     for i in range(n):
@@ -34,9 +35,20 @@ def synthetic_curves(n: int = 30, seed: int = 0) -> tuple[pd.DataFrame, pd.DataF
         volume = esv + (edv - esv) * (0.5 + 0.5 * np.cos(np.pi * np.clip(PHASES, 0, 35) / 35))
         volume = np.where(PHASES > 35, esv + (edv - esv) * 0.85 * np.clip((PHASES - 35) / 30, 0, 1), volume)
         volume[0] = edv
+        best_phase = float(rng.uniform(65, 85))
         curve_rows += [
             {"patient_id": f"p{i}", "series": "grid", "phase_pct": p, "lv_volume_ml": v} for p, v in zip(PHASES, volume)
         ]
+        curve_rows.append(
+            {
+                "patient_id": f"p{i}",
+                "series": "best",
+                "phase_pct": best_phase,
+                "lv_volume_ml": float(np.interp(best_phase, PHASES, volume)),
+                "la_volume_ml": rng.uniform(50, 100),
+                "lvm_volume_ml": rng.uniform(90, 160),
+            }
+        )
         patient_rows.append(
             {
                 "patient_id": f"p{i}",
@@ -46,8 +58,8 @@ def synthetic_curves(n: int = 30, seed: int = 0) -> tuple[pd.DataFrame, pd.DataF
                 "esv_ml": volume.min(),
                 "es_phase_pct": float(PHASES[volume.argmin()]),
                 "ef_pct": (volume.max() - volume.min()) / volume.max() * 100,
-                "best_phase_pct": 75.0,
-                "best_lv_volume_ml": float(np.interp(75, PHASES, volume)),
+                "best_phase_pct": best_phase,
+                "best_lv_volume_ml": float(np.interp(best_phase, PHASES, volume)),
             }
         )
     return pd.DataFrame(curve_rows), pd.DataFrame(patient_rows)
@@ -157,3 +169,29 @@ def test_low_ef_table_specificity_cutoff_is_conservative() -> None:
         predictions[f"pred_{model}"] = predictions["ef_true"]
     row = low_ef_table(predictions, 50).set_index("rule").loc["proxy at specificity 98%"]
     assert row["cutoff"] == 30 and row["specificity"] == 1 and row["sensitivity"] == 0.5
+
+
+def test_volumes_plus_recovers_the_edv_from_the_best_phase_features() -> None:
+    rng = np.random.default_rng(0)
+    n = 40
+    table = pd.DataFrame(
+        {
+            "patient_id": [f"p{i}" for i in range(n)],
+            "es_phase_pct": 35.0,
+            "weight": 1.0,
+            "v_best_ml": rng.uniform(100, 200, n),
+            "best_phase_pct": rng.uniform(60, 90, n),
+            "la_best_ml": rng.uniform(40, 110, n),
+            "lvm_best_ml": rng.uniform(80, 170, n),
+            "v_es_ml": rng.uniform(40, 90, n),
+        }
+    )
+    table["edv_ml"] = (
+        5 + table["v_best_ml"] - 0.3 * table["best_phase_pct"] + 0.2 * table["la_best_ml"] + 0.1 * table["lvm_best_ml"]
+    )
+    table["esv_ml"] = table["v_es_ml"]
+    table["ef_true"] = (table["edv_ml"] - table["esv_ml"]) / table["edv_ml"] * 100
+    table["ef_proxy"] = (table["v_best_ml"] - table["v_es_ml"]) / table["v_best_ml"] * 100
+    coefficients = fit_models(table)
+    assert coefficients["volumes_plus"][:5] == pytest.approx([5, 1, -0.3, 0.2, 0.1], abs=1e-6)
+    assert predict("volumes_plus", coefficients, table) == pytest.approx(table["ef_true"].to_numpy())
