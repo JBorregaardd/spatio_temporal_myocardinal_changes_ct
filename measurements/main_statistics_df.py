@@ -121,6 +121,22 @@ def average_thickness(patient_dir: str) -> float:
     return float(np.mean(values)) if values else np.nan
 
 
+def recorded_segmentation_path(patient_dir: str) -> str | None:
+    """The segmentation the patient's pipeline run was made from, as recorded in its done.json.
+
+    Args:
+        patient_dir: The patient's folder in the run folder.
+
+    Returns:
+        The path, or ``None`` for runs from before the inputs were recorded.
+    """
+    try:
+        with open(os.path.join(patient_dir, FINISHED_MARKER)) as f:
+            return json.load(f).get("segmentation")
+    except (OSError, ValueError):
+        return None
+
+
 def es_segmentation_path(data: DataSource, patient_id: str) -> str | None:
     """The patient's end-systolic segmentation, from ``ES_SEGMENTATION_FOLDER`` with the ``SEGMENTATION_PATTERN``.
 
@@ -236,7 +252,10 @@ if __name__ == "__main__":
         raise SystemExit(f"No finished patients ({FINISHED_MARKER}) found in {run_folder}.")
 
     patient_dirs = [os.path.join(run_folder, pid) for pid in patient_ids]
-    segmentation_paths = [data.segmentation_path(pid) for pid in patient_ids]
+    segmentation_paths = [
+        recorded_segmentation_path(patient_dir) or data.segmentation_path(pid)
+        for pid, patient_dir in zip(patient_ids, patient_dirs)
+    ]
     es_paths = [es_segmentation_path(data, pid) for pid in patient_ids]
     with ProcessPoolExecutor(max_workers=args.workers) as executor:
         results = [

@@ -58,6 +58,17 @@
     (phase `CFA_<pct>`), links them into `<VALVE_DATA_DIR>/blinded/`, makes their valve planes in the planes folder and
     writes the ids to `side_project/valve_planes/results/cfa_labelling/cfa_to_label.txt` for `label_valves.py --only`;
     then export the crops (the patient-level split is redrawn) and retrain.
+* The LVM thickness pipeline runs the CGPS1 and CGPS10 scans of the linked subjects with
+    `uv run LVM_thickness/main_pipeline.py --workers 8 --dry-run` (then without `--dry-run`): it reads
+    `COMPARISON_DATA_FILE`, keeps the rows with `Link found (yes/no)` = yes and ED at both visits
+    (as `comparative_analysis/compare.py`), finds each linked scan by its `Baseline NIFTI file` / `Follow-up NIFTI file`
+    name with the `CGPS1_*` and `CGPS10_*` image and segmentation variables in `.env` (see `.env.example`), runs both
+    datasets in one worker pool into `output/CGPS1_<mm>mm/<id>/` and `output/CGPS10_<mm>mm/<id>/` (one batch summary
+    in each) and writes `df/CGPS1_CGPS10_links.csv` with the scan names and the status of every scan (`done`,
+    `not_done`, `missing_input`). `--dataset CGPS1` or `CGPS10` runs one of them; any other `--dataset <name>` runs
+    every id with one image and one segmentation in `IMAGE_FOLDER`/`SEGMENTATION_FOLDER` (e.g. ImageCAS) into
+    `output/<name>_<mm>mm/`. `done.json` records the image and segmentation, so an output made from another series is
+    rerun, and `main_statistics_df.py` measures the recorded segmentation.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs

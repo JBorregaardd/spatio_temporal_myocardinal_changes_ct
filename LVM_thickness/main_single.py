@@ -7,7 +7,14 @@ import os
 import sys
 import traceback
 
-from pipeline import AORTA_EXCLUSION_MM, load_environment, patient_paths, process_patient, run_output_dir
+from pipeline import (
+    AORTA_EXCLUSION_MM,
+    PatientPaths,
+    load_environment,
+    patient_paths,
+    process_patient,
+    run_output_dir,
+)
 
 
 def main() -> int:
@@ -32,15 +39,26 @@ def main() -> int:
     parser.add_argument("--aorta-exclusion-mm", type=float, default=AORTA_EXCLUSION_MM,
                         help=f"Ignore thickness within this distance (mm) of the aorta; 0 disables it "
                              f"(default: {AORTA_EXCLUSION_MM}).")
+    parser.add_argument("--image", default=None,
+                        help="CT image to use instead of finding it with IMAGE_FOLDER/IMAGE_PATTERN "
+                             "(with --segmentation).")
+    parser.add_argument("--segmentation", default=None,
+                        help="Heart-chambers segmentation to use instead of finding it with "
+                             "SEGMENTATION_FOLDER/SEGMENTATION_PATTERN (with --image).")
     args = parser.parse_args()
+    if (args.image is None) != (args.segmentation is None):
+        parser.error("--image and --segmentation must be given together.")
 
     root, data = load_environment()
     output_dir = run_output_dir(root, args.dataset, args.aorta_exclusion_mm, args.output_dir)
-    try:
-        paths = patient_paths(root, data, args.patient_id, output_dir)
-    except ValueError as error:
-        print(f"[ERROR] {error}")
-        return 1
+    if args.image:
+        paths = PatientPaths(args.patient_id, args.image, args.segmentation, os.path.join(output_dir, args.patient_id))
+    else:
+        try:
+            paths = patient_paths(root, data, args.patient_id, output_dir)
+        except ValueError as error:
+            print(f"[ERROR] {error}")
+            return 1
 
     print(f"Checking files for patient {paths.patient_id}:")
     print(f"  Image:        {paths.image} -> Exists: {os.path.exists(paths.image)}")

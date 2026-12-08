@@ -34,8 +34,9 @@ def links_file(**overrides: list) -> pd.DataFrame:
             None,
             "HALF 648ms 0.90s PIQE 0.5 CE",
         ],
-        " Link_found (yes/no) ": ["yes", "Yes", "no", "yes"],
+        " Link found (yes/no) ": ["yes", "Yes", "no", "yes"],
         "Baseline scan type": ["ED", " ed ", None, "ED"],
+        "Follow-up scan type": ["ED", "ED", None, " ed "],
     }
     columns.update(overrides)
     return pd.DataFrame(columns)
@@ -75,7 +76,9 @@ def test_rr_percent_handles_both_conventions(description: str | None, expected: 
 
 def test_link_table_uses_linked_rows_and_their_descriptions() -> None:
     table = link_table(links_file())
-    assert list(table.columns) == ["CGPS1", "CGPS10", "CGPS1_rr_percent", "CGPS10_rr_percent", "rr_percent_difference"]
+    assert list(table.columns) == [
+        "CGPS1", "CGPS10", "CGPS1_rr_percent", "CGPS10_rr_percent", "rr_percent_difference", "CGPS1_scan", "CGPS10_scan"
+    ]
     assert table[["CGPS1", "CGPS10"]].values.tolist() == [["00001", "0730"], ["05070", "0002"]]
     assert table["CGPS1_rr_percent"].iloc[0] == pytest.approx(75.0)
     assert table["CGPS10_rr_percent"].tolist() == pytest.approx([72.0, 70.0])
@@ -121,6 +124,32 @@ def test_link_table_without_column_raises() -> None:
 
 
 def test_link_table_without_link_found_raises() -> None:
-    links = links_file().drop(columns=[" Link_found (yes/no) "])
-    with pytest.raises(ValueError, match="Link_found"):
+    links = links_file().drop(columns=[" Link found (yes/no) "])
+    with pytest.raises(ValueError, match="Link found"):
         link_table(links)
+
+
+def test_link_table_keeps_only_ed_follow_up_scans() -> None:
+    table = link_table(links_file(**{"Follow-up scan type": ["ED", "ES", None, "ED"]}))
+    assert table["CGPS1"].tolist() == ["00001"]
+
+
+def test_link_table_without_follow_up_scan_type_raises() -> None:
+    links = links_file().drop(columns=["Follow-up scan type"])
+    with pytest.raises(ValueError, match="Follow-up scan type"):
+        link_table(links)
+
+
+def test_link_table_keeps_the_scan_names_without_extension() -> None:
+    links = links_file(**{"Baseline NIFTI file": [
+        "/data/CGPS-1-august-2026_00001_SERIES0005.nii.gz",
+        " CGPS-1-august-2026_05070_SERIES0003 ",
+        "CGPS-1-august-2026_00003_SERIES0003",
+        "CGPS-1-august-2026_00001_SERIES0005.nii",
+    ]})
+    table = link_table(links)
+    assert table["CGPS1_scan"].tolist() == [
+        "CGPS-1-august-2026_00001_SERIES0005",
+        "CGPS-1-august-2026_05070_SERIES0003",
+    ]
+    assert table["CGPS10_scan"].iloc[0] == "CGPS-10y-august-2026_0730_SERIES0004_volume_1"

@@ -40,8 +40,17 @@ class PatientPaths:
         return os.path.join(self.save_dir, DONE_MARKER)
 
     def is_done(self) -> bool:
-        """Whether a previous run finished this patient."""
-        return os.path.isfile(self.done_marker)
+        """Whether a previous run finished this patient from the same CT image.
+
+        A ``done.json`` that records another image (e.g. another series of the patient) does not count; one written
+        before the inputs were recorded does.
+        """
+        try:
+            with open(self.done_marker) as f:
+                recorded = json.load(f).get("image")
+        except (OSError, ValueError):
+            return False
+        return recorded is None or os.path.basename(recorded) == os.path.basename(self.image)
 
 
 @dataclass(frozen=True)
@@ -101,6 +110,37 @@ def _ids_matching(folder: str, pattern: str) -> dict[str, list[str]]:
     return found
 
 
+def nifti_stem(name: str) -> str:
+    """``name`` without a ``.nii`` or ``.nii.gz`` extension."""
+    return re.sub(r"\.nii(\.gz)?$", "", name)
+
+
+def scan_name(path: str, folder: str) -> str:
+    """Name of the scan a file in ``folder`` belongs to: the first part of its path below ``folder`` without extension.
+
+    E.g. ``CGPS-1-august-2026_00001_SERIES0005`` for both ``<folder>/CGPS-1-august-2026_00001_SERIES0005.nii.gz`` and
+    ``<folder>/CGPS-1-august-2026_00001_SERIES0005/segmentations/heartchambers_highres.nii.gz``.
+    """
+    return nifti_stem(os.path.relpath(path, folder).replace(os.sep, "/").split("/")[0])
+
+
+def index_scans(folder: str, pattern: str) -> dict[tuple[str, str], list[str]]:
+    """Map every (patient id, scan name) in ``folder`` to the files matching ``pattern`` for it.
+
+    Args:
+        folder: Folder with the images or segmentations of a dataset.
+        pattern: Path pattern relative to ``folder``, as in ``DataSource``.
+
+    Returns:
+        The matching files of each patient id and scan name.
+    """
+    found: dict[tuple[str, str], list[str]] = {}
+    for patient_id, paths in _ids_matching(folder, pattern).items():
+        for path in sorted(paths):
+            found.setdefault((patient_id, scan_name(path, folder)), []).append(path)
+    return found
+
+
 def load_environment() -> tuple[str, DataSource]:
     """Load the project root and data locations from the repo-root .env or the environment.
 
@@ -128,6 +168,29 @@ def load_environment() -> tuple[str, DataSource]:
         segmentation_pattern=os.environ.get("SEGMENTATION_PATTERN", DEFAULT_SEGMENTATION_PATTERN),
     )
     return root, data
+
+
+def dataset_source(dataset: str) -> DataSource:
+    """Location and naming of one dataset's images and segmentations from its ``<dataset>_`` variables.
+
+    Reads ``<dataset>_IMAGE_FOLDER``, ``<dataset>_IMAGE_PATTERN``, ``<dataset>_SEGMENTATION_FOLDER`` and
+    ``<dataset>_SEGMENTATION_PATTERN``, so several datasets can be run at once. Call ``load_environment`` first.
+
+    Args:
+        dataset: Dataset name, e.g. ``CGPS1``.
+
+    Returns:
+        The dataset's data source.
+    """
+    fields = ("image_folder", "segmentation_folder", "image_pattern", "segmentation_pattern")
+    names = {field: f"{dataset}_{field.upper()}" for field in fields}
+    missing = [name for name in names.values() if not os.environ.get(name)]
+    if missing:
+        raise SystemExit(
+            f"\n[ERROR] Missing environment variable(s) {', '.join(missing)}.\n"
+            "Set them in the .env file at the repo root (see .env.example)."
+        )
+    return DataSource(**{field: os.environ[name] for field, name in names.items()})
 
 
 def patient_paths(root: str, data: DataSource, patient_id: str, output_dir: str | None = None) -> PatientPaths:
@@ -268,7 +331,7 @@ def process_patient(
 
     save_dir = paths.save_dir
     os.makedirs(save_dir, exist_ok=True)
-    if paths.is_done():
+    if os.path.isfile(paths.done_marker):
         os.remove(paths.done_marker)
 
     timings: dict[str, float] = {}
@@ -330,6 +393,8 @@ def process_patient(
         json.dump(
             {
                 "patient_id": paths.patient_id,
+                "image": paths.image,
+                "segmentation": paths.segmentation,
                 "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "seconds": timings,
                 "total_seconds": round(sum(timings.values()), 2),

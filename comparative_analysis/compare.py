@@ -1,11 +1,13 @@
 #################################################################################################################################################
 # This script makes a table linking the patient ids of the CGPS1 (baseline) and CGPS10 (10-year follow-up) datasets, so that the results
 # of the two datasets can be compared per subject or overall.
-# It reads the file in COMPARISON_DATA_FILE in the .env, where each row with "Link_found (yes/no)" = yes and "Baseline scan type" = ED
-# links a baseline and a follow-up scan in the columns "Baseline NIFTI file" and "Follow-up NIFTI file", e.g.
+# It reads the file in COMPARISON_DATA_FILE in the .env, where each row with "Link found (yes/no)" = yes and "Baseline scan type" =
+# "Follow-up scan type" = ED links a baseline and a follow-up scan in the columns "Baseline NIFTI file" and "Follow-up NIFTI file", e.g.
 #   Baseline NIFTI file  = CGPS-1-august-2026_00001_SERIES0005
 #   Follow-up NIFTI file = CGPS-10y-august-2026_0730_SERIES0004_volume_1
-# and saves one row per subject with the columns CGPS1 and CGPS10, e.g. 00001 and 0730, in <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv.
+# and saves one row per subject with the columns CGPS1 and CGPS10, e.g. 00001 and 0730, and the scans in CGPS1_scan and CGPS10_scan,
+# in <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv. LVM_thickness/main_pipeline.py runs these scans and writes the same table
+# with the status of each scan.
 # The point in the R-R interval of each scan is read from the "Baseline SeriesDescription" and "Follow-up SeriesDescription" columns
 # of the same row, written either as a percentage (FULL 73% 1.00s Cardiac 0.5 CE) or as a delay and an R-R interval
 # (HALF 648ms 0.90s PIQE 0.5 CE -> 0.648 / 0.90 = 72%), and saved in the columns CGPS1_rr_percent, CGPS10_rr_percent and
@@ -22,7 +24,7 @@ import pandas as pd
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 
-from pipeline import load_environment  # noqa: E402
+from pipeline import load_environment, nifti_stem  # noqa: E402
 
 DATASET_PREFIXES = {"CGPS1": "CGPS-1-august-2026", "CGPS10": "CGPS-10y-august-2026"}
 LINK_COLUMNS = {"CGPS1": "Baseline NIFTI file", "CGPS10": "Follow-up NIFTI file"}
@@ -97,24 +99,26 @@ def find_column(columns: pd.Index, names: tuple[str, ...]) -> str | None:
 def link_table(links: pd.DataFrame) -> pd.DataFrame:
     """Table linking the CGPS1 and CGPS10 patient ids of each subject, with the point in the R-R interval of each scan.
 
-    Only rows with ``Link_found (yes/no)`` = yes and ``Baseline scan type`` = ED are used. The CGPS1 id and R-R percentage come from ``Baseline NIFTI
-    file`` and ``Baseline SeriesDescription``, the CGPS10 ones from ``Follow-up NIFTI file`` and ``Follow-up
-    SeriesDescription`` of the same row. Rows without an id of both datasets and duplicate id pairs are dropped.
+    Only rows with ``Link found (yes/no)`` = yes and ``Baseline scan type`` = ``Follow-up scan type`` = ED are used. The
+    CGPS1 id, scan and R-R percentage come from ``Baseline NIFTI file`` and ``Baseline SeriesDescription``, the CGPS10
+    ones from ``Follow-up NIFTI file`` and ``Follow-up SeriesDescription`` of the same row. Rows without an id of both
+    datasets and duplicate id pairs are dropped.
 
     Args:
         links: Rows of the links file with the columns in ``LINK_COLUMNS``, ``DESCRIPTION_COLUMNS`` (either spelling)
-            ``LINK_FOUND_COLUMN`` and ``SCAN_TYPE_COLUMN``.
+            ``LINK_FOUND_COLUMN``, ``SCAN_TYPE_COLUMN`` and ``FOLLOW_UP_SCAN_TYPE_COLUMN``.
 
     Returns:
         One row per subject with the patient ids in ``CGPS1`` and ``CGPS10``, ``CGPS1_rr_percent``,
-        ``CGPS10_rr_percent`` and ``rr_percent_difference`` (CGPS10 - CGPS1).
+        ``CGPS10_rr_percent``, ``rr_percent_difference`` (CGPS10 - CGPS1) and the NIFTI file names without extension
+        in ``CGPS1_scan`` and ``CGPS10_scan``.
 
     Raises:
         ValueError: If a needed column is missing.
     """
     links = links.rename(columns=lambda column: str(column).strip())
     descriptions = {dataset: find_column(links.columns, names) for dataset, names in DESCRIPTION_COLUMNS.items()}
-    required = [*LINK_COLUMNS.values(), LINK_FOUND_COLUMN, SCAN_TYPE_COLUMN]
+    required = [*LINK_COLUMNS.values(), LINK_FOUND_COLUMN, SCAN_TYPE_COLUMN, FOLLOW_UP_SCAN_TYPE_COLUMN]
     missing = [column for column in required if column not in links.columns]
     missing += [DESCRIPTION_COLUMNS[dataset][0] for dataset, column in descriptions.items() if column is None]
     if missing:
@@ -130,6 +134,9 @@ def link_table(links: pd.DataFrame) -> pd.DataFrame:
     for dataset, column in descriptions.items():
         table[f"{dataset}_rr_percent"] = linked[column].map(rr_percent).astype(float)
     table["rr_percent_difference"] = table["CGPS10_rr_percent"] - table["CGPS1_rr_percent"]
+    for dataset, column in LINK_COLUMNS.items():
+        names = linked[column].astype("string").str.strip()
+        table[f"{dataset}_scan"] = names.map(lambda name: nifti_stem(os.path.basename(name)), na_action="ignore")
     ids = list(LINK_COLUMNS)
     return table.dropna(subset=ids).drop_duplicates(subset=ids).reset_index(drop=True)
 
