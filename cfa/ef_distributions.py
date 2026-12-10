@@ -8,7 +8,11 @@
 # (predictions.csv), so no patient's EF comes from a model fitted on that patient; the ES steps (own end-systole -5/0/+5%) are weighted
 # as in the calibration, so each patient counts once. Each panel gives the mean and SD and the Wasserstein distance to the true EF (the
 # mean shift of EF needed to turn one distribution into the other, in EF points).
-# Saves ef_distributions.png/.pdf and ef_distributions.csv (the statistics) in <PROJECT_ROOT>/df/cfa/ef_calibration_<timing>/.
+# A second figure, ef_agreement.png/.pdf, shows how well each estimate matches the true EF of the same patient: the estimated vs true EF,
+# one panel per method, with the identity line, the bias and the 95% limits of agreement (weighted over the ES steps, as performance.csv);
+# each patient is one point, at one ES step drawn with the calibration weights (--seed).
+# Saves ef_distributions.png/.pdf, ef_distributions.csv (the statistics) and ef_agreement.png/.pdf in
+# <PROJECT_ROOT>/df/cfa/ef_calibration_<timing>/.
 # e.g. uv run cfa/ef_distributions.py
 #################################################################################################################################################
 
@@ -43,6 +47,7 @@ TRUE_COLOR = "#666666"
 METHOD_COLOR = "#257de0"
 TEXT_COLOR = "#191919"
 BIN_WIDTH = 2.0
+MODELS = {"pred_uncorrected": "uncorrected", "pred_paper": "paper", "pred_volumes_plus": "volumes_plus"}
 
 
 def weighted_stats(values: np.ndarray, weights: np.ndarray, truth: np.ndarray) -> dict[str, float]:
@@ -155,6 +160,113 @@ def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
+def agreement_table(predictions: pd.DataFrame) -> pd.DataFrame:
+    """Weighted agreement of each method with the true EF, as ``performance`` of ``ef_calibration.py``.
+
+    Args:
+        predictions: ``predictions.csv`` of ``ef_calibration.py``.
+
+    Returns:
+        One row per model with ``bias`` (mean of estimated - true), ``sd``, ``loa_low``, ``loa_high`` and ``r``.
+    """
+    w = predictions["weight"].to_numpy(dtype=float)
+    w = w / w.sum()
+    truth = predictions["ef_true"].to_numpy(dtype=float)
+    rows = []
+    for column, model in MODELS.items():
+        estimate = predictions[column].to_numpy(dtype=float)
+        diff = estimate - truth
+        bias = float(np.sum(w * diff))
+        sd = float(np.sqrt(np.sum(w * (diff - bias) ** 2)))
+        cov = np.cov(estimate, truth, aweights=w)
+        rows.append(
+            {
+                "model": model,
+                "bias": bias,
+                "sd": sd,
+                "loa_low": bias - 1.96 * sd,
+                "loa_high": bias + 1.96 * sd,
+                "r": float(cov[0, 1] / np.sqrt(cov[0, 0] * cov[1, 1])),
+            }
+        )
+    return pd.DataFrame(rows).set_index("model")
+
+
+def one_row_per_patient(predictions: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """One ES step per patient, drawn with the calibration weights, so each patient is one point with a realistic error.
+
+    Args:
+        predictions: ``predictions.csv`` of ``ef_calibration.py``.
+        seed: Random seed.
+
+    Returns:
+        One row of ``predictions`` per patient.
+    """
+    rng = np.random.default_rng(seed)
+    picks = [
+        rows.index[rng.choice(len(rows), p=rows["weight"].to_numpy() / rows["weight"].sum())]
+        for _, rows in predictions.groupby("patient_id")
+    ]
+    return predictions.loc[picks]
+
+
+def plot_agreement(predictions: pd.DataFrame, path: Path, seed: int = 0) -> pd.DataFrame:
+    """Estimated vs true EF of every patient, one panel per method, with the identity line and the limits of agreement.
+
+    Args:
+        predictions: ``predictions.csv`` of ``ef_calibration.py``.
+        path: Output PNG; a PDF is saved next to it.
+        seed: Seed of the ES step drawn per patient.
+
+    Returns:
+        Output of ``agreement_table``.
+    """
+    agreement = agreement_table(predictions)
+    points = one_row_per_patient(predictions, seed)
+    values = points[["ef_true", *MODELS]].to_numpy(dtype=float)
+    low, high = np.floor(np.nanpercentile(values, 0.2) / 5) * 5, np.ceil(np.nanpercentile(values, 99.8) / 5) * 5
+    fig, axes = plt.subplots(1, len(MODELS), figsize=(10.5, 4.2), sharex=True, sharey=True)
+    for ax, (column, model) in zip(axes, MODELS.items()):
+        row = agreement.loc[model]
+        x = np.linspace(low, high, 2)
+        ax.fill_between(x, x + row["loa_low"], x + row["loa_high"], color=METHOD_COLOR, alpha=0.12, linewidth=0)
+        ax.plot(x, x, color=TRUE_COLOR, linewidth=1.2, label="Estimate = true")
+        ax.plot(x, x + row["bias"], color=METHOD_COLOR, linewidth=1.2, linestyle="--", label="Bias")
+        ax.scatter(
+            points["ef_true"], np.clip(points[column], low, high), s=7, color=METHOD_COLOR, alpha=0.45, linewidths=0
+        )
+        ax.text(
+            0.97,
+            0.04,
+            f"bias {row['bias']:+.1f}, SD {row['sd']:.1f}\nLoA {row['loa_low']:.1f} to {row['loa_high']:+.1f}\n"
+            f"r {row['r']:.2f}",
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            fontsize=8,
+            color=TEXT_COLOR,
+        )
+        ax.set_title(APPROACHES[column], loc="left", fontsize=9, color=TEXT_COLOR)
+        ax.set(xlim=(low, high), ylim=(low, high), aspect="equal")
+        ax.set_xlabel("True EF (%)", fontsize=9, color=TEXT_COLOR)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=8, colors="#666666")
+        ax.grid(color="#eeeeee", linewidth=0.6)
+        ax.set_axisbelow(True)
+    axes[0].set_ylabel("Estimated EF (%)", fontsize=9, color=TEXT_COLOR)
+    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
+    fig.suptitle(
+        f"Estimated vs true EF per patient in CFA-2 (n = {len(points)}, cross-validated; band: 95% limits of agreement)",
+        fontsize=10,
+        color=TEXT_COLOR,
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    fig.savefig(path.with_suffix(".pdf"), bbox_inches="tight")
+    plt.close(fig)
+    return agreement
+
+
 if __name__ == "__main__":
     root, _ = load_environment()
 
@@ -162,6 +274,7 @@ if __name__ == "__main__":
         description="Histograms of the CFA-2 EF from the true volumes and three estimates."
     )
     parser.add_argument("--es-timing", default="own", help="ef_calibration.py run to use (default: own).")
+    parser.add_argument("--seed", type=int, default=0, help="Seed of the ES step drawn per patient in ef_agreement.")
     args = parser.parse_args()
 
     output_dir = Path(root) / OUTPUT_FOLDER / f"{RESULT_FOLDER}_{args.es_timing}"
@@ -173,5 +286,7 @@ if __name__ == "__main__":
     stats = distribution_table(predictions)
     stats.to_csv(output_dir / "ef_distributions.csv", index=False)
     plot(predictions, stats, output_dir / "ef_distributions.png")
+    agreement = plot_agreement(predictions, output_dir / "ef_agreement.png", args.seed)
     print(stats.drop(columns="label").round(2).to_string(index=False))
+    print(f"\nAgreement with the true EF:\n{agreement.round(2).to_string()}")
     print(f"\nSaved in {output_dir}")

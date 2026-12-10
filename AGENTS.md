@@ -182,7 +182,9 @@
     `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`). Histograms of the CFA-2 EF distribution of the true EF, the
     uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated, with the true EF as outline, mean,
     SD and Wasserstein distance to the true EF) are made with `uv run cfa/ef_distributions.py` (after
-    `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`.
+    `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`, together with
+    `ef_agreement.png/.pdf`: the estimated vs true EF per patient for each method with the identity line, bias and
+    95% limits of agreement (one ES step drawn per patient with the calibration weights, `--seed`).
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 

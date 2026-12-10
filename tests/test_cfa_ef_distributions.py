@@ -9,7 +9,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "cfa"))
 
-from ef_distributions import distribution_table, plot, weighted_stats  # noqa: E402
+from ef_distributions import distribution_table, one_row_per_patient, plot, plot_agreement, weighted_stats  # noqa: E402
 
 
 def predictions(n: int = 300) -> pd.DataFrame:
@@ -50,3 +50,11 @@ def test_distribution_table_and_plot(tmp_path: Path) -> None:
     path = tmp_path / "ef_distributions.png"
     plot(table, stats.reset_index(), path)
     assert path.stat().st_size > 0 and path.with_suffix(".pdf").is_file()
+
+
+def test_plot_agreement_draws_one_point_per_patient(tmp_path: Path) -> None:
+    table = predictions(200)
+    assert len(one_row_per_patient(table, 0)) == 200
+    agreement = plot_agreement(table, tmp_path / "ef_agreement.png")
+    assert agreement.loc["volumes_plus", "sd"] < agreement.loc["uncorrected", "sd"]
+    assert (tmp_path / "ef_agreement.pdf").is_file()
