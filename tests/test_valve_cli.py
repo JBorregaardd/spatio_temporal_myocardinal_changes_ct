@@ -443,6 +443,68 @@ def test_classification_rows_has_a_column_per_valve_and_marks_failures() -> None
     ]  # fmt: skip
 
 
+def test_classification_rows_adds_the_segmentation_when_given() -> None:
+    predictions = {"aortic": [{"case_id": "A", "label": 0, "pred": 0, "p_open": 0.1}]}
+    rows = valve.classification_rows({"A": "a.nii.gz"}, predictions, {"A": "a/seg.nii.gz"})
+    assert rows[0]["segmentation"] == "a/seg.nii.gz"
+
+
+def write_done(run_dir: Path, patient_id: str, image: Path | None, segmentation: Path | None) -> None:
+    """Write a pipeline ``done.json`` recording the image and segmentation of a patient."""
+    folder = run_dir / patient_id
+    folder.mkdir(parents=True)
+    recorded = {"image": str(image) if image else None, "segmentation": str(segmentation) if segmentation else None}
+    (folder / "done.json").write_text(json.dumps(recorded))
+
+
+def test_pipeline_scans_takes_the_inputs_recorded_by_the_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    files = {}
+    for name in ("S1", "S1b", "S2", "S4"):
+        files[name] = tmp_path / "nifti" / f"CGPS-1_{name}.nii.gz"
+        files[name].parent.mkdir(exist_ok=True)
+        files[name].write_text("")
+    segmentation = tmp_path / "seg.nii.gz"
+    segmentation.write_text("")
+    run_dir = tmp_path / "output" / "CGPS1_0mm"
+    write_done(run_dir, "00001", files["S1"], segmentation)
+    write_done(run_dir, "00002", files["S1b"], segmentation)
+    write_done(run_dir, "00004", files["S4"], None)
+    write_done(run_dir, "00005", files["S2"], segmentation)
+    (tmp_path / "df").mkdir()
+    rows = [
+        "CGPS1,CGPS10,CGPS1_scan,CGPS10_scan,CGPS1_status,CGPS10_status",
+        "00001,0001,CGPS-1_S1,x,done,done",
+        "00001,0009,CGPS-1_S1,y,done,done",
+        "00002,0002,CGPS-1_S2,x,done,done",
+        "00003,0003,CGPS-1_S3,x,done,done",
+        "00004,0004,CGPS-1_S4,x,done,done",
+        "00005,0005,CGPS-1_S2,x,done,failed",
+    ]
+    (tmp_path / "df" / "CGPS1_CGPS10_links.csv").write_text("\n".join(rows) + "\n")
+
+    scans, segmentations, skipped, _, found_run_dir = valve.pipeline_scans("CGPS1")
+
+    assert found_run_dir == run_dir
+    assert scans == {"00001": str(files["S1"])}
+    assert segmentations == {"00001": str(segmentation)}
+    assert set(skipped) == {"00002", "00003", "00004", "00005"}
+    assert "the link is CGPS-1_S2" in skipped["00002"]
+    assert "no done.json" in skipped["00003"]
+    assert "no image or segmentation" in skipped["00004"]
+    assert "CGPS10_status failed" in skipped["00005"]
+
+
+def test_pipeline_scans_needs_the_dataset_column(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    (tmp_path / "df").mkdir()
+    (tmp_path / "df" / "CGPS1_CGPS10_links.csv").write_text("CGPS1,CGPS10\n00001,0001\n")
+    with pytest.raises(valve.typer.Exit):
+        valve.pipeline_scans("CGPS2")
+
+
 def test_print_classification_counts_shows_both_valves_together(capsys: pytest.CaptureFixture[str]) -> None:
     rows = [
         {"scan_id": "A", "aortic": "open", "mitral": "closed"},

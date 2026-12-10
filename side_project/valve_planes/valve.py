@@ -1799,8 +1799,7 @@ def run_crop_pool(
 
 def export_inference_crops(
     scans: dict[str, str],
-    segmentation_folder: Path,
-    segmentation_pattern: str,
+    segmentations: dict[str, str],
     out_dir: Path,
     valves: list[str],
     workers: int,
@@ -1817,8 +1816,7 @@ def export_inference_crops(
 
     Args:
         scans: Scan id to CT path.
-        segmentation_folder: Folder with the TotalSegmentator segmentations.
-        segmentation_pattern: Segmentation file name pattern.
+        segmentations: Scan id to the path of its TotalSegmentator segmentation.
         out_dir: Output folder; planes go to ``valve_planes/``, crops to ``crops/<valve>/``.
         valves: Valve names.
         workers: Number of worker processes; 1 runs in this process.
@@ -1848,8 +1846,8 @@ def export_inference_crops(
                 progress.console.print(f"[yellow]{scan_id}: failed - {error}[/yellow]")
             progress.advance(task)
 
-        common = (str(segmentation_folder), segmentation_pattern, str(planes_dir), str(crops_root), valves)
-        arguments = {scan: (scan, scans[scan], *common) for scan in todo}
+        common = (str(planes_dir), str(crops_root), valves)
+        arguments = {scan: (scan, scans[scan], segmentations[scan], *common) for scan in todo}
         if workers <= 1:
             for scan, args in arguments.items():
                 finish(scan, prepare_inference_scan(*args))
@@ -2029,16 +2027,21 @@ def select_scans(scans: dict[str, str], ids: list[str]) -> tuple[dict[str, str],
     ]
 
 
-def classification_rows(scans: dict[str, str], predictions: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def classification_rows(
+    scans: dict[str, str],
+    predictions: dict[str, list[dict[str, Any]]],
+    segmentations: Optional[dict[str, str]] = None,
+) -> list[dict[str, Any]]:
     """Combine the scans and the predictions of every valve into one row per scan.
 
     Args:
         scans: Scan id to CT path, from ``valve_planes.find_scans``.
         predictions: Valve name to per-scan predictions from ``read_predictions``; their labels are placeholders.
+        segmentations: Scan id to the segmentation the valve planes were located in; adds a ``segmentation`` column.
 
     Returns:
         Rows with ``scan_id``, per valve ``<valve>`` (``open``, ``closed`` or ``failed`` when no crop could be made)
-        and ``<valve>_p_open``, and ``image``.
+        and ``<valve>_p_open``, ``image`` and, with ``segmentations``, ``segmentation``.
     """
     by_valve = {valve: {row["case_id"]: row for row in rows} for valve, rows in predictions.items()}
     rows = []
@@ -2049,6 +2052,8 @@ def classification_rows(scans: dict[str, str], predictions: dict[str, list[dict[
             row[valve] = LABEL_NAMES[prediction["pred"]] if prediction else "failed"
             row[f"{valve}_p_open"] = f"{prediction['p_open']:.4f}" if prediction else ""
         row["image"] = image
+        if segmentations is not None:
+            row["segmentation"] = segmentations.get(scan_id, "")
         rows.append(row)
     return rows
 
@@ -2077,6 +2082,70 @@ def print_classification_counts(rows: list[dict[str, Any]], valves: list[str], r
         for state in states:
             crosstab.add_row(state, *[str(pairs[(state, other)]) for other in states])
         console.print(crosstab)
+
+
+def pipeline_scans(dataset: str) -> tuple[dict[str, str], dict[str, str], dict[str, str], Path, Path]:
+    """The scans the LVM thickness pipeline measured for the links table, with the exact image and segmentation used.
+
+    Reads ``df/CGPS1_CGPS10_links.csv`` of ``PROJECT_ROOT`` (``main_pipeline.py``, after ``clean_links.py``) and, for
+    every patient id in the ``dataset`` column, the ``done.json`` in ``output/<dataset>_<mm>mm/<id>/``, which records
+    the CT image and the segmentation the pipeline used. A link is skipped when a ``<dataset>_status`` column of the
+    table is not ``done``, without a ``done.json``, when it records another scan than ``<dataset>_scan``, no
+    segmentation or files that no longer exist.
+
+    Args:
+        dataset: Column of the links table, ``CGPS1`` or ``CGPS10``.
+
+    Returns:
+        Patient id to image, patient id to segmentation, skipped patient id to the reason, the links table and the
+        run folder.
+
+    Raises:
+        typer.Exit: If the links table or its ``dataset`` column is missing.
+    """
+    for folder in ("LVM_thickness", "comparative_analysis"):
+        if str(REPO_ROOT / folder) not in sys.path:
+            sys.path.append(str(REPO_ROOT / folder))
+    from compare import LINKS_FILE
+    from pipeline import AORTA_EXCLUSION_MM, DONE_MARKER, nifti_stem, run_output_dir
+
+    root = os.environ.get("PROJECT_ROOT") or str(REPO_ROOT)
+    links_path = Path(root) / "df" / LINKS_FILE
+    require(links_path, "Run LVM_thickness/main_pipeline.py and comparative_analysis/clean_links.py first.")
+    with open(links_path, newline="") as file:
+        links = list(csv.DictReader(file))
+    if not links or dataset not in links[0]:
+        columns = ", ".join(links[0]) if links else "none"
+        console.print(f"[red]No column {dataset!r} in {links_path} (columns: {columns}).[/red]")
+        raise typer.Exit(1)
+    run_dir = Path(run_output_dir(root, dataset, AORTA_EXCLUSION_MM))
+    scans: dict[str, str] = {}
+    segmentations: dict[str, str] = {}
+    skipped: dict[str, str] = {}
+    for row in links:
+        patient_id = (row.get(dataset) or "").strip()
+        if not patient_id or patient_id in scans or patient_id in skipped:
+            continue
+        not_done = [f"{key} {value}" for key, value in row.items() if key.endswith("_status") and value != "done"]
+        marker = run_dir / patient_id / DONE_MARKER
+        if not_done:
+            skipped[patient_id] = f"link not complete ({', '.join(not_done)})"
+            continue
+        if not marker.is_file():
+            skipped[patient_id] = f"no {DONE_MARKER} in {marker.parent}"
+            continue
+        recorded = json.loads(marker.read_text())
+        image, segmentation = recorded.get("image"), recorded.get("segmentation")
+        scan = (row.get(f"{dataset}_scan") or "").strip()
+        if not image or not segmentation:
+            skipped[patient_id] = f"{DONE_MARKER} records no image or segmentation; rerun the pipeline"
+        elif scan and nifti_stem(os.path.basename(image)) != scan:
+            skipped[patient_id] = f"{DONE_MARKER} is from {os.path.basename(image)}, the link is {scan}"
+        elif not os.path.isfile(image) or not os.path.isfile(segmentation):
+            skipped[patient_id] = f"image or segmentation no longer exists: {image}, {segmentation}"
+        else:
+            scans[patient_id], segmentations[patient_id] = image, segmentation
+    return scans, segmentations, skipped, links_path, run_dir
 
 
 @app.command()
@@ -2129,6 +2198,13 @@ def classify(
         INFER_BATCH_SIZE, min=1, help="Scans per inference batch; lower it if the GPU runs out of memory."
     ),
     loader_workers: int = typer.Option(4, min=0, help="GloViTa data loader processes per valve during inference."),
+    pipeline: Optional[str] = typer.Option(
+        None,
+        "--pipeline",
+        help="Classify the linked scans of this dataset (CGPS1 or CGPS10) in df/CGPS1_CGPS10_links.csv, each from the "
+        "image and segmentation its LVM thickness run recorded in done.json, instead of an images folder; the run is "
+        "named <dataset>_linked.",
+    ),
 ) -> None:
     """Classify the aortic and mitral valve as open or closed in every scan of a dataset with trained runs.
 
@@ -2143,14 +2219,34 @@ def classify(
     paths = load_paths()
     chosen = {valve.value for valve in valves} if valves else {valve.value for valve in Valve}
     valve_names = [valve.value for valve in Valve if valve.value in chosen]
-    prefix = f"{env_prefix.upper()}_" if env_prefix else ""
-    image_dir = input_folder(images, f"{prefix}IMAGE_FOLDER", "--images")
-    segmentation_dir = input_folder(segmentations, f"{prefix}SEGMENTATION_FOLDER", "--segmentations")
-    image_pattern = image_pattern or os.environ.get(f"{prefix}IMAGE_PATTERN") or "{id}.img.nii.gz"
-    segmentation_pattern = (
-        segmentation_pattern or os.environ.get(f"{prefix}SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
-    )
-    run_name = run or (env_prefix.upper() if env_prefix else image_dir.name) + ("_scans" if scans_option else "")
+    scans_suffix = "_scans" if scans_option else ""
+    skipped: dict[str, str] = {}
+    if pipeline:
+        if images or segmentations or image_pattern or segmentation_pattern or env_prefix:
+            console.print(
+                "[red]--pipeline takes the images and segmentations from the pipeline runs; leave out "
+                "--images, --segmentations, their patterns and --env-prefix.[/red]"
+            )
+            raise typer.Exit(1)
+        scans, segmentation_paths, skipped, links_path, pipeline_dir = pipeline_scans(pipeline)
+        source = {"links": str(links_path), "pipeline_run": str(pipeline_dir)}
+        image_dir = links_path
+        run_name = run or f"{pipeline}_linked{scans_suffix}"
+    else:
+        prefix = f"{env_prefix.upper()}_" if env_prefix else ""
+        image_dir = input_folder(images, f"{prefix}IMAGE_FOLDER", "--images")
+        segmentation_dir = input_folder(segmentations, f"{prefix}SEGMENTATION_FOLDER", "--segmentations")
+        image_pattern = image_pattern or os.environ.get(f"{prefix}IMAGE_PATTERN") or "{id}.img.nii.gz"
+        segmentation_pattern = (
+            segmentation_pattern or os.environ.get(f"{prefix}SEGMENTATION_PATTERN") or "{id}.heart.nii.gz"
+        )
+        source = {
+            "images": str(image_dir),
+            "image_pattern": image_pattern,
+            "segmentations": str(segmentation_dir),
+            "segmentation_pattern": segmentation_pattern,
+        }
+        run_name = run or (env_prefix.upper() if env_prefix else image_dir.name) + scans_suffix
     out_dir = Path(output).expanduser() if output else paths.data_dir / "classify" / run_name
     model_names = {"aortic": aortic_model, "mitral": mitral_model}
     models = {valve: select_experiment(paths, valve, model_names[valve]) for valve in valve_names}
@@ -2163,34 +2259,47 @@ def classify(
             raise typer.Exit(1)
     require(paths.python, "Set up GloViTa first (REMOTE_TRAINING.md, step 3).")
 
-    scans = valve_planes.find_scans(str(image_dir), image_pattern)
+    if not pipeline:
+        scans = valve_planes.find_scans(str(image_dir), image_pattern)
     if scans_option:
         scans, unmatched = select_scans(scans, read_scan_ids(scans_option))
         if unmatched:
             console.print(f"[yellow]No scan in {image_dir} for {', '.join(unmatched)}.[/yellow]")
     if limit > 0:
         scans = dict(list(scans.items())[:limit])
-    if not scans:
-        console.print(f"[red]No scans matching {image_pattern!r} in {image_dir}.[/red]")
-        raise typer.Exit(1)
-    console.print(f"Run: {run_name}\nImages: {image_dir} ({image_pattern}), {len(scans)} scans")
     results_dir = paths.classify_results(run_name)
-    console.print(f"Segmentations: {segmentation_dir} ({segmentation_pattern})")
+    if skipped:
+        results_dir.mkdir(parents=True, exist_ok=True)
+        with open(results_dir / "skipped.csv", "w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["scan_id", "reason"])
+            writer.writerows(sorted(skipped.items()))
+        console.print(f"[yellow]{len(skipped)} linked scans skipped; see {results_dir / 'skipped.csv'}.[/yellow]")
+    if not scans:
+        console.print(f"[red]No scans in {image_dir}{'' if pipeline else f' matching {image_pattern!r}'}.[/red]")
+        raise typer.Exit(1)
+    if pipeline:
+        console.print(f"Run: {run_name}\nLinks: {links_path}, {len(scans)} {pipeline} scans")
+        console.print(f"Images and segmentations: done.json in {pipeline_dir}")
+    else:
+        console.print(f"Run: {run_name}\nImages: {image_dir} ({image_pattern}), {len(scans)} scans")
+        console.print(f"Segmentations: {segmentation_dir} ({segmentation_pattern})")
+        segmentation_paths = {
+            scan: valve_planes.resolve_segmentation(str(segmentation_dir), segmentation_pattern, scan) for scan in scans
+        }
     console.print(f"Planes and crops: {out_dir}\nTables: {results_dir}")
     for valve, model in models.items():
         console.print(f"{valve.capitalize()} model: {model.name}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    exported = export_inference_crops(
-        scans, segmentation_dir, segmentation_pattern, out_dir, valve_names, workers, results_dir
-    )
+    exported = export_inference_crops(scans, segmentation_paths, out_dir, valve_names, workers, results_dir)
     empty = [valve for valve, scan_ids in exported.items() if not scan_ids]
     if empty:
         console.print(f"[red]No {' or '.join(empty)} crops could be made; see {results_dir / 'failed.csv'}.[/red]")
         raise typer.Exit(1)
     predictions = run_inference(paths, models, out_dir, parallel_inference, batch_size, loader_workers)
 
-    rows = classification_rows(scans, predictions)
+    rows = classification_rows(scans, predictions, segmentation_paths)
     results_dir.mkdir(parents=True, exist_ok=True)
     csv_path = results_dir / f"{run_name}.csv"
     with open(csv_path, "w", newline="") as file:
@@ -2199,10 +2308,8 @@ def classify(
         writer.writerows(rows)
     summary = {
         "run": run_name,
-        "images": str(image_dir),
-        "image_pattern": image_pattern,
-        "segmentations": str(segmentation_dir),
-        "segmentation_pattern": segmentation_pattern,
+        **source,
+        "skipped": len(skipped),
         "models": {valve: str(model.path) for valve, model in models.items()},
         "counts": {valve: dict(Counter(row[valve] for row in rows)) for valve in valve_names},
         "created": f"{datetime.now():%Y-%m-%d %H:%M:%S}",

@@ -422,6 +422,22 @@ uv run side_project/valve_planes/valve.py classify \
   `<VALVE_DATA_DIR>/classify/<run>/` (`--output` for another folder), so a rerun with the same `--run` skips the scans
   that are already done. `--limit 5` is a quick test.
 
+### The linked CGPS1 and CGPS10 scans of the thickness pipeline
+
+```bash
+uv run side_project/valve_planes/valve.py classify --pipeline CGPS1 --workers 8
+uv run side_project/valve_planes/valve.py classify --pipeline CGPS10 --workers 8
+```
+
+- A patient can have several series, and the folder patterns map scans by patient id, so `--images` with the CGPS
+  patterns may pick another series (or a segmentation of another series) than the one the wall thickness was measured
+  on. `--pipeline <dataset>` instead takes the patient ids of the `<dataset>` column of `df/CGPS1_CGPS10_links.csv`
+  (run `LVM_thickness/main_pipeline.py` and `comparative_analysis/clean_links.py` first) and, for each, the image and
+  segmentation recorded in `output/<dataset>_0mm/<id>/done.json`.
+- A link is skipped when its `<dataset>_status` columns are not all `done`, it has no `done.json`, the `done.json` is
+  from another scan than `<dataset>_scan`, or a file no longer exists; the reasons go to `skipped.csv`.
+- The run is named `<dataset>_linked`; `scan_id` in the CSV is the patient id, and a `segmentation` column is added.
+
 ## What to watch out for
 
 - **Class balance**: look at the counts from step 2. If one class has fewer than ~20 scans, the test split holds only

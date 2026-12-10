@@ -279,8 +279,7 @@ def single_threaded_worker() -> None:
 def prepare_inference_scan(
     scan_id: str,
     image_path: str,
-    segmentation_folder: str,
-    segmentation_pattern: str,
+    segmentation_path: str,
     planes_folder: str,
     crops_folder: str,
     valve_names: list[str],
@@ -292,8 +291,7 @@ def prepare_inference_scan(
     Args:
         scan_id: Scan id.
         image_path: CT file.
-        segmentation_folder: Folder with the TotalSegmentator ``heartchambers_highres`` segmentations.
-        segmentation_pattern: Segmentation file name pattern; ``{id}`` marks the scan id, ``*`` matches anything.
+        segmentation_path: The scan's TotalSegmentator ``heartchambers_highres`` segmentation.
         planes_folder: Folder for the ``<id>_valves.json`` file and PNGs of ``valve_planes.py``.
         crops_folder: Folder the ``<valve>/images/<id>.b2nd`` crops are written to.
         valve_names: Valves to export.
@@ -301,13 +299,12 @@ def prepare_inference_scan(
     Returns:
         ``None`` on success, else the error message.
     """
-    from valve_planes import process_scan, resolve_segmentation
+    from valve_planes import process_scan
 
     try:
         ct = None
         metadata_path = os.path.join(planes_folder, f"{scan_id}_valves.json")
         if not os.path.isfile(metadata_path):
-            segmentation_path = resolve_segmentation(segmentation_folder, segmentation_pattern, scan_id)
             if not os.path.isfile(segmentation_path):
                 return f"no segmentation at {segmentation_path}"
             ct = sitk.ReadImage(image_path)

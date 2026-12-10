@@ -33,6 +33,7 @@
     `review`, go to `side_project/valve_planes/results/`, or `VALVE_RESULTS_DIR`). `review` lists the labelled scans where the model disagrees with `labels.csv`; relabel
     them with `uv run side_project/valve_planes/label_valves.py <planes folder> --only <ids file>`. Settings are in `side_project/valve_planes/valve_config.yaml`, paths in `.env`
     (`VALVE_DATA_DIR`, `GLOVITA_DIR`, optional `VALVE_PLANES_DIR`). See `side_project/valve_planes/REMOTE_TRAINING.md`.
+    `classify --pipeline CGPS1` (or `CGPS10`) classifies exactly the linked scans the LVM thickness pipeline measured: the ids in `df/CGPS1_CGPS10_links.csv` (after `clean_links.py`), each from the image and segmentation in its `output/<dataset>_0mm/<id>/done.json`, as run `<dataset>_linked` (skipped links with the reason in `skipped.csv`; the CSV also has the segmentation of every scan).
     `classify --env-prefix CFA` reads `CFA_IMAGE_FOLDER`, `CFA_IMAGE_PATTERN`, `CFA_SEGMENTATION_FOLDER` and
     `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. `--scans <ids or file>` classifies only those scans, or all phases of a patient id (e.g. `--scans CFA-2_0012,CFA-2_0040`), in a run named `<run>_scans` unless `--run` is given (then
     `valve_cycle.py --run CFA_scans --patient <id>`). The valves over the
