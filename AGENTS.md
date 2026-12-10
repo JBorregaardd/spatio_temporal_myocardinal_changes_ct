@@ -68,7 +68,14 @@
     `not_done`, `missing_input`). `--dataset CGPS1` or `CGPS10` runs one of them; any other `--dataset <name>` runs
     every id with one image and one segmentation in `IMAGE_FOLDER`/`SEGMENTATION_FOLDER` (e.g. ImageCAS) into
     `output/<name>_<mm>mm/`. `done.json` records the image and segmentation, so an output made from another series is
-    rerun, and `main_statistics_df.py` measures the recorded segmentation.
+    rerun, and `main_statistics_df.py` measures the recorded segmentation. After the run,
+    `uv run comparative_analysis/clean_links.py --dry-run` (then without `--dry-run`) keeps only the links whose CGPS1
+    and CGPS10 scans are both done (status checked again in the run folders), saves the removed links with the reason
+    in `df/CGPS1_CGPS10_links_removed.csv` and the table before cleaning in
+    `df/CGPS1_CGPS10_links_before_clean_<date_time>.csv`, moves (never deletes) the folders of removed links and folders
+    in no link to `output/<dataset>_<mm>mm_excluded/`, prints every move and written file, and compares the number of
+    patient folders of the two datasets; if they differ it lists the cause (ids linked more than once, folders in no
+    kept link, kept links without a finished folder).
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
