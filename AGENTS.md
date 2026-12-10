@@ -171,15 +171,18 @@
     each CFA-2 patient's own end-systole shifted by -5/0/+5%; `--es-timing percent` instead uses the CGPS10 ES phase
     distribution from `scan_phases.py`, unrelated to the patient. It compares the paper's formula with refitted
     linear, linear + ES phase and EDV/ESV models (`volumes`, and `volumes_plus` with the EDV also from the best
-    phase's % R-R, LA volume and LV myocardium volume, all measurable in CGPS10) by grouped cross-validation and saves `performance.csv`,
+    phase's % R-R and LV myocardium volume, both measurable in CGPS10, and the measured ES volume as ESV) by grouped cross-validation and saves `performance.csv`,
     `coefficients.csv` (bootstrap CI), `predictions.csv`, `diagnostics.csv` (unfitted proxy vs true per ES step) and
     `ef_calibration.png` in `df/cfa/ef_calibration_<timing>/`, plus `low_ef.csv` for the low-EF exclusion
     (sensitivity/specificity of each model and of cutoffs on the proxy EF for a true EF below `--ef-threshold`,
-    default 50). The `volumes_plus` model (EDV from the best phase LV volume, its % R-R and the LV myocardium volume)
+    default 50). The `volumes_plus` model (EDV from the best phase LV volume, its % R-R and the LV myocardium volume; ESV as measured)
     is applied to CGPS10 with `uv run cfa/apply_ef_calibration.py` (after `ef_calibration.py` and
     `main_statistics_df.py --dataset CGPS10`; the ED % R-R from `scan_phases.py` and/or `df/CGPS1_CGPS10_links.csv`): subjects with a corrected EF below the cutoff (default 50 + the lower
     limit of agreement in CFA-2, about 43.7; `--cutoff` to override) are flagged as low EF, saved in
-    `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`).
+    `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`). Histograms of the CFA-2 EF distribution of the true EF, the
+    uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated, with the true EF as outline, mean,
+    SD and Wasserstein distance to the true EF) are made with `uv run cfa/ef_distributions.py` (after
+    `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`.
 * The project uses `pre-commit` for managing pre-commit hooks. To run all hooks on all files, use
     `uv run pre-commit run --all-files`. For more information, refer to the `.pre-commit-config.yaml` file.
 

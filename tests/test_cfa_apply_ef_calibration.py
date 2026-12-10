@@ -19,7 +19,7 @@ from apply_ef_calibration import (  # noqa: E402
     summarize,
 )
 
-COEFFICIENTS = np.array([40.0, 0.8, -0.5, 0.3, -2.0, 1.0])
+COEFFICIENTS = np.array([40.0, 0.8, -0.5, 0.3])
 
 
 def inputs() -> tuple[pd.DataFrame, pd.Series]:
@@ -53,8 +53,8 @@ def test_apply_model_predicts_volumes_and_flags_low_ef() -> None:
     assert list(result.index) == ["0001", "0002"]
     edv = 40 + 0.8 * 120 - 0.5 * 74 + 0.3 * 100
     assert result.loc["0001", "edv_pred_ml"] == pytest.approx(edv)
-    assert result.loc["0001", "esv_pred_ml"] == pytest.approx(48.0)
-    assert result.loc["0001", "ef_volumes_plus"] == pytest.approx((edv - 48) / edv * 100)
+    assert result.loc["0001", "esv_pred_ml"] == pytest.approx(50.0)
+    assert result.loc["0001", "ef_volumes_plus"] == pytest.approx((edv - 50) / edv * 100)
     assert result.loc["0001", "ef_paper"] == pytest.approx(0.782 * 100 * 70 / 120 + 20.76)
     assert not result.loc["0001", "low_ef"] and result.loc["0002", "low_ef"]
     stats = summarize(result.reset_index(), 43.7).set_index(["group", "ef"])

@@ -1,7 +1,7 @@
 #################################################################################################################################################
 # This script applies our CFA-2 EF conversion (the volumes_plus model of cfa/ef_calibration.py) to the CGPS10 subjects and flags those
 # whose corrected EF is below the low-EF cutoff.
-# volumes_plus: EDV = a + b * V_best + c * best phase % R-R + d * LV myocardium volume, ESV = e + f * V_es and
+# volumes_plus: EDV = a + b * V_best + c * best phase % R-R + d * LV myocardium volume, ESV = V_es (uncorrected) and
 # EF = (EDV - ESV) / EDV. V_best, V_es and the myocardium volume come from the CGPS10 patient summary of main_statistics_df.py
 # (lv_blood_pool_volume_ml, lv_esv_ml, lvm_volume_ml), the % R-R of the ED (best phase) scan from df/cfa/scan_phases.csv (group ED,
 # matched on patient_id) and, for the subjects not in it, from CGPS10_rr_percent in df/CGPS1_CGPS10_links.csv (compare.py); the
@@ -37,8 +37,6 @@ SUMMARY_FILE = Path("statistics", "statistics_patient_summary.csv")
 TERMS = [
     "edv_intercept",
     *(f"edv_{feature.removesuffix('_ml')}" for feature in EDV_FEATURES),
-    "esv_intercept",
-    "esv_v_es",
 ]
 LINKS_FILE = Path("df", "CGPS1_CGPS10_links.csv")
 
@@ -131,10 +129,8 @@ def apply_model(table: pd.DataFrame, coefficients: np.ndarray, cutoff: float) ->
     """
     inputs = ["v_es_ml", "ef_proxy", *EDV_FEATURES]
     table = table.dropna(subset=inputs).copy()
-    n_edv = 1 + len(EDV_FEATURES)
-    table["edv_pred_ml"] = coefficients[0] + table[list(EDV_FEATURES)].to_numpy() @ coefficients[1:n_edv]
-    esv = coefficients[n_edv:]
-    table["esv_pred_ml"] = esv[0] + esv[1] * table["v_es_ml"]
+    table["edv_pred_ml"] = coefficients[0] + table[list(EDV_FEATURES)].to_numpy() @ coefficients[1:]
+    table["esv_pred_ml"] = table["v_es_ml"]
     table["ef_paper"] = predict("paper", {}, table)
     table[f"ef_{MODEL}"] = predict(MODEL, {MODEL: coefficients}, table)
     table["low_ef"] = table[f"ef_{MODEL}"] < cutoff
