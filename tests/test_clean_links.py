@@ -9,7 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "comparative_analysis"))
 sys.path.insert(0, str(REPO_ROOT / "LVM_thickness"))
 
-from clean_links import check_links, count_problems, folders_to_exclude, move_folders, scan_status  # noqa: E402
+from clean_links import check_links, count_problems, delete_folders, folders_to_exclude, scan_status  # noqa: E402
 
 
 def finished(run_dir: Path, patient_id: str, scan: str | None = None) -> None:
@@ -82,12 +82,11 @@ def test_count_problems_finds_repeated_ids_and_unmatched_folders() -> None:
     ]
 
 
-def test_move_folders_moves_and_never_overwrites(tmp_path: Path) -> None:
+def test_delete_folders_deletes_only_the_given_folders(tmp_path: Path) -> None:
     run_dir = tmp_path / "CGPS1_0mm"
     failed(run_dir, "1")
     failed(run_dir, "2")
-    failed(tmp_path / "CGPS1_0mm_excluded", "2")
 
-    assert move_folders(str(run_dir), ["1", "2"]) == ["1"]
-    assert (tmp_path / "CGPS1_0mm_excluded" / "1" / "pipeline.log").is_file()
-    assert (run_dir / "2").is_dir()
+    assert delete_folders(str(run_dir), ["1", "3"]) == ["1"]
+    assert not (run_dir / "1").exists()
+    assert (run_dir / "2" / "pipeline.log").is_file()

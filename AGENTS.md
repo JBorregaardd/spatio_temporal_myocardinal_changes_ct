@@ -72,8 +72,8 @@
     `uv run comparative_analysis/clean_links.py --dry-run` (then without `--dry-run`) keeps only the links whose CGPS1
     and CGPS10 scans are both done (status checked again in the run folders), saves the removed links with the reason
     in `df/CGPS1_CGPS10_links_removed.csv` and the table before cleaning in
-    `df/CGPS1_CGPS10_links_before_clean_<date_time>.csv`, moves (never deletes) the folders of removed links and folders
-    in no link to `output/<dataset>_<mm>mm_excluded/`, prints every move and written file, and compares the number of
+    `df/CGPS1_CGPS10_links_before_clean_<date_time>.csv`, deletes the output folders of removed links and folders in no
+    link from `output/<dataset>_<mm>mm/`, prints every deleted folder and written file, and compares the number of
     patient folders of the two datasets; if they differ it lists the cause (ids linked more than once, folders in no
     kept link, kept links without a finished folder).
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The

@@ -6,10 +6,10 @@
 # done.json), missing_input (no image or segmentation, from the table), not_run (no folder) or other_scan (done.json from another scan).
 # A link is kept only if both scans are done. The removed links are saved with the reason in df/CGPS1_CGPS10_links_removed.csv, the links
 # table keeps only the good links, and the output folders of the removed links (e.g. the finished CGPS1 scan of a failed CGPS10 scan) and
-# folders that are in no link are moved, not deleted, to output/<dataset>_<mm>mm_excluded/, so they are left out of main_statistics_df.py.
+# folders that are in no link are deleted from output/<dataset>_<mm>mm/, so they are left out of main_statistics_df.py.
 # Then the number of patient folders of CGPS1 and CGPS10 is compared. If it differs, every link and folder is checked and the problems are
 # printed: ids linked more than once, folders without a link and links without a finished folder.
-# Nothing is deleted, and every change is printed: each folder that is moved (from -> to) and each table that is written. The links table
+# Every change is printed: each folder before it is deleted and each table that is written (--dry-run only lists them). The links table
 # as it was before is saved first in df/CGPS1_CGPS10_links_before_clean_<date_time>.csv.
 # e.g. uv run comparative_analysis/clean_links.py --dry-run     (only report)
 #      uv run comparative_analysis/clean_links.py
@@ -32,7 +32,6 @@ from pipeline import AORTA_EXCLUSION_MM, DONE_MARKER, load_environment, nifti_st
 DATASETS = tuple(LINK_COLUMNS)
 REMOVED_FILE = "CGPS1_CGPS10_links_removed.csv"
 BACKUP_FILE = "CGPS1_CGPS10_links_before_clean_{stamp}.csv"
-EXCLUDED_SUFFIX = "_excluded"
 LOG_FILE = "pipeline.log"
 
 
@@ -149,31 +148,25 @@ def count_problems(kept: pd.DataFrame, folders: dict[str, set[str]]) -> list[str
     return problems
 
 
-def move_folders(run_dir: str, patient_ids: list[str]) -> list[str]:
-    """Move patient folders from ``run_dir`` to ``<run_dir>_excluded``, printing each move; nothing is deleted.
-
-    A folder whose destination already exists is left where it is, with a warning.
+def delete_folders(run_dir: str, patient_ids: list[str]) -> list[str]:
+    """Delete patient folders in ``run_dir``, printing each folder before it is deleted.
 
     Args:
         run_dir: The dataset's run folder.
-        patient_ids: Ids of the folders to move.
+        patient_ids: Ids of the folders to delete.
 
     Returns:
-        The ids that were moved.
+        The ids that were deleted.
     """
-    target = f"{run_dir}{EXCLUDED_SUFFIX}"
-    moved = []
+    deleted = []
     for pid in patient_ids:
-        destination = os.path.join(target, pid)
-        if os.path.exists(destination):
-            print(f"[WARN] Not moving {os.path.join(run_dir, pid)}: {destination} already exists.")
+        folder = os.path.join(run_dir, pid)
+        if not os.path.isdir(folder):
             continue
-        os.makedirs(target, exist_ok=True)
-        source = os.path.join(run_dir, pid)
-        shutil.move(source, destination)
-        print(f"  MOVED {source} -> {destination}")
-        moved.append(pid)
-    return moved
+        print(f"  DELETING {folder}")
+        shutil.rmtree(folder)
+        deleted.append(pid)
+    return deleted
 
 
 def write_table(table: pd.DataFrame, path: str) -> None:
@@ -193,7 +186,7 @@ if __name__ == "__main__":
                         help=f"Aortic exclusion distance of the runs (default: {AORTA_EXCLUSION_MM}).")
     parser.add_argument("--output-dir", default=None,
                         help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
-    parser.add_argument("--dry-run", action="store_true", help="Only report; change no table and move no folder.")
+    parser.add_argument("--dry-run", action="store_true", help="Only report; change no table and delete no folder.")
     args = parser.parse_args()
 
     links_path = os.path.join(root, "df", LINKS_FILE)
@@ -218,7 +211,7 @@ if __name__ == "__main__":
     excluded = folders_to_exclude(checked, run_dirs)
     for dataset, folders in excluded.items():
         if folders:
-            print(f"\n{dataset}: {len(folders)} folder(s) to move to {run_dirs[dataset]}{EXCLUDED_SUFFIX}:")
+            print(f"\n{dataset}: {len(folders)} folder(s) to delete in {run_dirs[dataset]}:")
             for pid, reason in folders.items():
                 print(f"  {pid}: {reason}")
 
@@ -226,14 +219,14 @@ if __name__ == "__main__":
         folders_after = {
             dataset: patient_folders(run_dirs[dataset]) - set(excluded[dataset]) for dataset in DATASETS
         }
-        print("\nDry run: nothing was moved or written.")
+        print("\nDry run: nothing was deleted or written.")
     else:
-        print("\nChanges (nothing is deleted):")
+        print("\nChanges:")
         backup_path = os.path.join(root, "df", BACKUP_FILE.format(stamp=time.strftime("%Y%m%d_%H%M%S")))
         write_table(links, backup_path)
         print(f"  WROTE {backup_path} (the links table before cleaning, {len(links)} links)")
         for dataset, folders in excluded.items():
-            move_folders(run_dirs[dataset], list(folders))
+            delete_folders(run_dirs[dataset], list(folders))
         removed_path = os.path.join(root, "df", REMOVED_FILE)
         if os.path.isfile(removed_path):
             earlier = pd.read_csv(removed_path, dtype={dataset: str for dataset in DATASETS})
