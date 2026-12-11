@@ -39,8 +39,8 @@
     scan not classified as diastasis, `failed` included, plus a blind random sample of diastasis scans as a check) to
     `side_project/valve_planes/results/diastasis_review/` and prints the `label_valves.py --only ... --labels-path ...`
     commands (own labels file, not the training `labels.csv`); then `diastasis_review.py collect` keeps a scan when the
-    classifier or the manual label says diastasis, removes the whole link when either scan is removed or not
-    classified, and writes `df/CGPS1_CGPS10_links_diastasis.csv` (decision and reason per link),
+    classifier or the manual label says diastasis, removes a scan without valve planes (which `label_valves.py` cannot
+    show), removes the whole link when either scan is removed or not classified, lists any scan still pending, and writes `df/CGPS1_CGPS10_links_diastasis.csv` (decision and reason per link),
     `df/CGPS1_CGPS10_links_non_diastasis.csv` (links to remove) and the classifier's accuracy on the check sample.
     `classify --env-prefix CFA` reads `CFA_IMAGE_FOLDER`, `CFA_IMAGE_PATTERN`, `CFA_SEGMENTATION_FOLDER` and
     `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. `--scans <ids or file>` classifies only those scans, or all phases of a patient id (e.g. `--scans CFA-2_0012,CFA-2_0040`), in a run named `<run>_scans` unless `--run` is given (then

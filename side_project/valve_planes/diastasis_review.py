@@ -9,8 +9,9 @@ The thickness comparison wants both scans of a link in diastasis: mitral valve o
 2. Label them with ``label_valves.py`` on the classify run's planes, into the review's own labels file (the command
    is printed by ``select``; never the training ``labels.csv``).
 3. ``collect`` decides every scan: kept when the classifier or the manual label says diastasis, removed when neither
-   does (an ``unclear`` label is not diastasis), pending while a reviewed scan has no label for both valves. A link is
-   removed when either of its scans is removed or was not classified at all.
+   does (an ``unclear`` label is not diastasis) and pending while a reviewed scan has no label for both valves. A scan
+   to review without valve planes (no ``<id>_valves.json``, so ``label_valves.py`` cannot show it) cannot be labelled
+   and is removed. A link is removed when either of its scans is removed or was not classified at all.
 
 Writes to ``results/diastasis_review/`` (``VALVE_RESULTS_DIR``): ``<dataset>_to_label.txt``, ``selection.csv``,
 ``<dataset>_labels.csv`` (by ``label_valves.py``), ``diastasis_scans.csv`` (one row per scan) and
@@ -94,20 +95,32 @@ def read_classification(paths: Paths, dataset: str) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"scan_id": str}, keep_default_na=False)
 
 
-def select_scans(table: pd.DataFrame, n_check: int, seed: int) -> pd.DataFrame:
+def planes_folder(paths: Paths, dataset: str) -> Path:
+    """Folder of the valve planes the classify run of a dataset's linked scans made."""
+    return paths.data_dir / "classify" / run_name(dataset) / "valve_planes"
+
+
+def scans_with_planes(folder: Path) -> set[str]:
+    """Scan ids with a ``<id>_valves.json`` in a planes folder, the scans ``label_valves.py`` can show."""
+    return {path.name.removesuffix("_valves.json") for path in folder.glob("*_valves.json")}
+
+
+def select_scans(table: pd.DataFrame, n_check: int, seed: int, with_planes: set[str]) -> pd.DataFrame:
     """Choose the scans to label: all not classified as diastasis and a random sample of those that were.
 
     Args:
         table: Classify CSV of one dataset.
         n_check: Size of the sample of diastasis scans (all of them if fewer).
         seed: Seed of the sample.
+        with_planes: Scan ids with valve planes; a non-diastasis scan without gets the role ``no_planes``.
 
     Returns:
-        ``scan_id``, ``aortic``, ``mitral`` and ``role`` (``review`` or ``check``), sorted by scan id.
+        ``scan_id``, ``aortic``, ``mitral`` and ``role`` (``review``, ``no_planes`` or ``check``), sorted by scan id.
     """
     diastasis = [is_diastasis(a, m) for a, m in zip(table["aortic"], table["mitral"])]
-    review = table.loc[[not d for d in diastasis], ["scan_id", "aortic", "mitral"]].assign(role="review")
-    candidates = sorted(table.loc[diastasis, "scan_id"])
+    review = table.loc[[not d for d in diastasis], ["scan_id", "aortic", "mitral"]]
+    review = review.assign(role=["review" if scan_id in with_planes else "no_planes" for scan_id in review["scan_id"]])
+    candidates = sorted(set(table.loc[diastasis, "scan_id"]) & with_planes)
     sample = set(random.Random(seed).sample(candidates, min(n_check, len(candidates))))
     check = table.loc[table["scan_id"].isin(sample), ["scan_id", "aortic", "mitral"]].assign(role="check")
     return pd.concat([review, check], ignore_index=True).sort_values("scan_id", ignore_index=True)
@@ -124,7 +137,7 @@ def decide_scans(table: pd.DataFrame, selection: pd.DataFrame, labels: dict[str,
     """Decide for every scan of one dataset whether it stays.
 
     A scan stays when the classifier or the manual label says diastasis and is removed when neither does; a scan
-    that needed review and has no complete label is pending.
+    that needed review and has no complete label is pending, one without valve planes is removed.
 
     Args:
         table: Classify CSV of the dataset.
@@ -142,9 +155,11 @@ def decide_scans(table: pd.DataFrame, selection: pd.DataFrame, labels: dict[str,
         label = labels.get(scan_id)
         tool = "diastasis" if is_diastasis(row["aortic"], row["mitral"]) else "other"
         manual = manual_state(label) if scan_id in roles else ""
+        if roles.get(scan_id) == "no_planes":
+            manual = "no_planes"
         if tool == "diastasis" or manual == "diastasis":
             decision = "keep"
-        elif manual == "other":
+        elif manual in ("other", "no_planes"):
             decision = "remove"
         else:
             decision = "pending"
@@ -180,6 +195,9 @@ def decide_links(links: pd.DataFrame, scans: pd.DataFrame) -> pd.DataFrame:
         The links table with ``CGPS1_diastasis``, ``CGPS10_diastasis``, ``decision`` and ``reason``.
     """
     decisions = {(d, s): row for d, s, row in zip(scans["dataset"], scans["scan_id"], scans.to_dict("records"))}
+    no_planes = {
+        (d, s) for d, s, m in zip(scans["dataset"], scans["scan_id"], scans["manual_state"]) if m == "no_planes"
+    }
     out = links.copy()
     for dataset in DATASETS:
         out[f"{dataset}_diastasis"] = [
@@ -195,7 +213,11 @@ def decide_links(links: pd.DataFrame, scans: pd.DataFrame) -> pd.DataFrame:
             link_decisions.append("remove")
             reasons.append(
                 "; ".join(
-                    f"{dataset} not classified" if states[dataset] == "missing" else f"{dataset} not diastasis"
+                    f"{dataset} not classified"
+                    if states[dataset] == "missing"
+                    else f"{dataset} no valve planes"
+                    if (dataset, str(row[dataset]).strip()) in no_planes
+                    else f"{dataset} not diastasis"
                     for dataset in removed
                 )
             )
@@ -245,15 +267,21 @@ def select(
     out_dir = review_dir(paths)
     out_dir.mkdir(parents=True, exist_ok=True)
     selections = []
-    table = Table("dataset", "scans", "not diastasis", "check sample", "to label", title="Diastasis review")
+    table = Table(
+        "dataset", "scans", "not diastasis", "no planes", "check sample", "to label", title="Diastasis review"
+    )
     for dataset in DATASETS:
         classified = read_classification(paths, dataset)
-        selection = select_scans(classified, n_check, seed)
+        selection = select_scans(classified, n_check, seed, scans_with_planes(planes_folder(paths, dataset)))
+        to_label = selection.loc[selection["role"] != "no_planes", "scan_id"]
         ids_path = out_dir / f"{dataset}_to_label.txt"
-        ids_path.write_text("".join(f"{scan_id}\n" for scan_id in selection["scan_id"]))
+        ids_path.write_text("".join(f"{scan_id}\n" for scan_id in to_label))
         selections.append(selection.assign(dataset=dataset))
-        n_review = int((selection["role"] == "review").sum())
-        table.add_row(dataset, str(len(classified)), str(n_review), str(len(selection) - n_review), str(len(selection)))
+        counts = selection["role"].value_counts()
+        n_review, n_none, n_check_ = (int(counts.get(role, 0)) for role in ("review", "no_planes", "check"))
+        table.add_row(
+            dataset, str(len(classified)), str(n_review + n_none), str(n_none), str(n_check_), str(len(to_label))
+        )
     selection_path = out_dir / SELECTION_FILE
     pd.concat(selections, ignore_index=True)[["dataset", "scan_id", "role", "aortic", "mitral"]].to_csv(
         selection_path, index=False
@@ -262,9 +290,8 @@ def select(
     console.print(f"Selection: {selection_path} (do not open it before labelling; it shows which scans are checks)")
     console.print("Label each dataset with:")
     for dataset in DATASETS:
-        planes = paths.data_dir / "classify" / run_name(dataset) / "valve_planes"
         console.print(
-            f"  uv run side_project/valve_planes/label_valves.py {planes} "
+            f"  uv run side_project/valve_planes/label_valves.py {planes_folder(paths, dataset)} "
             f"--only {out_dir / f'{dataset}_to_label.txt'} --labels-path {labels_file(paths, dataset)}",
             soft_wrap=True,
         )
@@ -281,6 +308,15 @@ def collect() -> None:
         console.print(f"[red]{selection_path} not found; run diastasis_review.py select first.[/red]")
         raise typer.Exit(1)
     selection = pd.read_csv(selection_path, dtype={"scan_id": str})
+    for dataset in DATASETS:
+        with_planes = scans_with_planes(planes_folder(paths, dataset))
+        lacking = (selection["dataset"] == dataset) & (selection["role"] == "review")
+        lacking &= ~selection["scan_id"].isin(with_planes)
+        selection.loc[lacking, "role"] = "no_planes"
+    no_planes = selection[selection["role"] == "no_planes"]
+    if len(no_planes):
+        listed = ", ".join(f"{d} {s}" for d, s in zip(no_planes["dataset"], no_planes["scan_id"]))
+        console.print(f"[yellow]Removed without labels, no valve planes to show: {listed}[/yellow]")
     scans = pd.concat(
         [
             decide_scans(
@@ -322,7 +358,9 @@ def collect() -> None:
         f"of {len(links)}"
     )
     if counts.get("pending", 0):
-        console.print("[yellow]Some reviewed scans have no label for both valves yet; label them and collect again.")
+        pending = scans[scans["decision"] == "pending"]
+        listed = ", ".join(f"{d} {s}" for d, s in zip(pending["dataset"], pending["scan_id"]))
+        console.print(f"[yellow]Not labelled for both valves yet: {listed}; label them and collect again.[/yellow]")
     check_table = Table("dataset", "sampled", "labelled", "diastasis", "not", "share correct", title="Check sample")
     for row in check.to_dict("records"):
         check_table.add_row(*[str(row[key]) for key in check.columns])
