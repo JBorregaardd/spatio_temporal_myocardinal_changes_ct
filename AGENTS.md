@@ -34,6 +34,14 @@
     them with `uv run side_project/valve_planes/label_valves.py <planes folder> --only <ids file>`. Settings are in `side_project/valve_planes/valve_config.yaml`, paths in `.env`
     (`VALVE_DATA_DIR`, `GLOVITA_DIR`, optional `VALVE_PLANES_DIR`). See `side_project/valve_planes/REMOTE_TRAINING.md`.
     `classify --pipeline CGPS1` (or `CGPS10`) classifies exactly the linked scans the LVM thickness pipeline measured: the ids in `df/CGPS1_CGPS10_links.csv` (after `clean_links.py`), each from the image and segmentation in its `output/<dataset>_0mm/<id>/done.json`, as run `<dataset>_linked` (skipped links with the reason in `skipped.csv`; the CSV also has the segmentation of every scan).
+    Links whose scans are not in diastasis (mitral open, aortic closed) are reviewed by hand after both linked runs:
+    `uv run side_project/valve_planes/diastasis_review.py select --n-check 50` writes per dataset the ids to label (every
+    scan not classified as diastasis, `failed` included, plus a blind random sample of diastasis scans as a check) to
+    `side_project/valve_planes/results/diastasis_review/` and prints the `label_valves.py --only ... --labels-path ...`
+    commands (own labels file, not the training `labels.csv`); then `diastasis_review.py collect` keeps a scan when the
+    classifier or the manual label says diastasis, removes the whole link when either scan is removed or not
+    classified, and writes `df/CGPS1_CGPS10_links_diastasis.csv` (decision and reason per link),
+    `df/CGPS1_CGPS10_links_non_diastasis.csv` (links to remove) and the classifier's accuracy on the check sample.
     `classify --env-prefix CFA` reads `CFA_IMAGE_FOLDER`, `CFA_IMAGE_PATTERN`, `CFA_SEGMENTATION_FOLDER` and
     `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. `--scans <ids or file>` classifies only those scans, or all phases of a patient id (e.g. `--scans CFA-2_0012,CFA-2_0040`), in a run named `<run>_scans` unless `--run` is given (then
     `valve_cycle.py --run CFA_scans --patient <id>`). The valves over the
