@@ -11,8 +11,11 @@
 # printed: ids linked more than once, folders without a link and links without a finished folder.
 # Every change is printed: each folder before it is deleted and each table that is written (--dry-run only lists them). The links table
 # as it was before is saved first in df/CGPS1_CGPS10_links_before_clean_<date_time>.csv.
+# With --exclude <csv> (a table with the CGPS1 and CGPS10 ids of links and a reason, e.g. df/CGPS1_CGPS10_links_non_diastasis.csv of
+# side_project/valve_planes/diastasis_review.py collect) those links are removed too, with the reason from the file, the same way.
 # e.g. uv run comparative_analysis/clean_links.py --dry-run     (only report)
 #      uv run comparative_analysis/clean_links.py
+#      uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_non_diastasis.csv --dry-run
 #################################################################################################################################################
 
 import os
@@ -63,13 +66,42 @@ def scan_status(run_dir: str, patient_id: str, scan: str | None, table_status: s
     return "failed" if os.path.isdir(folder) else "not_run"
 
 
-def check_links(links: pd.DataFrame, run_dirs: dict[str, str]) -> pd.DataFrame:
+def read_exclusions(path: str) -> dict[tuple[str, str], str]:
+    """Links to remove from a table with their ids in ``CGPS1`` and ``CGPS10`` and, if there, a ``reason`` column.
+
+    Args:
+        path: CSV file, e.g. ``df/CGPS1_CGPS10_links_non_diastasis.csv``.
+
+    Returns:
+        (CGPS1 id, CGPS10 id) to the reason (``excluded in <file>`` when the file gives none).
+
+    Raises:
+        SystemExit: If the file or its id columns are missing.
+    """
+    if not os.path.isfile(path):
+        raise SystemExit(f"Exclusion file not found: {path}")
+    table = pd.read_csv(path, dtype={dataset: str for dataset in DATASETS}, keep_default_na=False)
+    missing = [dataset for dataset in DATASETS if dataset not in table]
+    if missing:
+        raise SystemExit(f"{path} has no {', '.join(missing)} column")
+    default = f"excluded in {os.path.basename(path)}"
+    reasons = table["reason"] if "reason" in table else pd.Series("", index=table.index)
+    return {
+        tuple(str(row[dataset]).strip() for dataset in DATASETS): reason or default
+        for (_, row), reason in zip(table.iterrows(), reasons)
+    }
+
+
+def check_links(
+    links: pd.DataFrame, run_dirs: dict[str, str], exclusions: dict[tuple[str, str], str] | None = None
+) -> pd.DataFrame:
     """The links table with the status of each scan from the run folders, whether the link is kept and why not.
 
     Args:
         links: Links table with the ids in ``<dataset>`` and, if there, the scans in ``<dataset>_scan`` and the
             status from ``main_pipeline.py`` in ``<dataset>_status``.
         run_dirs: Run folder of each dataset.
+        exclusions: (CGPS1 id, CGPS10 id) of links to remove as well, to the reason, from ``read_exclusions``.
 
     Returns:
         A copy of the table with ``<dataset>_status`` from the run folders, ``keep`` (both scans done) and ``reason``
@@ -84,10 +116,13 @@ def check_links(links: pd.DataFrame, run_dirs: dict[str, str]) -> pd.DataFrame:
             scan_status(run_dirs[dataset], pid, None if pd.isna(scan) else scan, None if pd.isna(status) else status)
             for pid, scan, status in zip(checked[dataset], scans, statuses)
         ]
-    checked["reason"] = [
-        ", ".join(f"{dataset} {row[f'{dataset}_status']}" for dataset in DATASETS if row[f"{dataset}_status"] != "done")
-        for _, row in checked.iterrows()
-    ]
+    exclusions = exclusions or {}
+    reasons = []
+    for _, row in checked.iterrows():
+        parts = [f"{dataset} {row[f'{dataset}_status']}" for dataset in DATASETS if row[f"{dataset}_status"] != "done"]
+        excluded = exclusions.get(tuple(str(row[dataset]).strip() for dataset in DATASETS))
+        reasons.append(", ".join(parts + ([excluded] if excluded else [])))
+    checked["reason"] = reasons
     checked["keep"] = checked["reason"] == ""
     return checked
 
@@ -187,7 +222,11 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", default=None,
                         help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
     parser.add_argument("--dry-run", action="store_true", help="Only report; change no table and delete no folder.")
+    parser.add_argument("--exclude", default=None,
+                        help="CSV with the CGPS1 and CGPS10 ids (and a reason) of links to remove as well, e.g. "
+                             "df/CGPS1_CGPS10_links_non_diastasis.csv from diastasis_review.py collect.")
     args = parser.parse_args()
+    exclusions = read_exclusions(args.exclude) if args.exclude else {}
 
     links_path = os.path.join(root, "df", LINKS_FILE)
     if not os.path.isfile(links_path):
@@ -201,7 +240,11 @@ if __name__ == "__main__":
     print(f"Before: {len(links)} links; patient folders: "
           + ", ".join(f"{dataset} {n} ({run_dirs[dataset]})" for dataset, n in before.items()))
 
-    checked = check_links(links, run_dirs)
+    if exclusions:
+        linked = set(zip(links[DATASETS[0]].astype(str).str.strip(), links[DATASETS[1]].astype(str).str.strip()))
+        in_table = len(set(exclusions) & linked)
+        print(f"Exclusions: {len(exclusions)} links in {args.exclude}, {in_table} in the links table")
+    checked = check_links(links, run_dirs, exclusions)
     kept = checked[checked["keep"]].drop(columns=["keep", "reason"])
     removed = checked[~checked["keep"]].drop(columns=["keep"])
     print(f"\nLinks kept: {len(kept)}  removed: {len(removed)}")

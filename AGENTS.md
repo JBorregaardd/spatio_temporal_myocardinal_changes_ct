@@ -42,6 +42,9 @@
     classifier or the manual label says diastasis, removes a scan without valve planes (which `label_valves.py` cannot
     show), removes the whole link when either scan is removed or not classified, lists any scan still pending, and writes `df/CGPS1_CGPS10_links_diastasis.csv` (decision and reason per link),
     `df/CGPS1_CGPS10_links_non_diastasis.csv` (links to remove) and the classifier's accuracy on the check sample.
+    They are removed with `uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_non_diastasis.csv
+    --dry-run` (then without `--dry-run`), like the unfinished links: out of the links table, into
+    `CGPS1_CGPS10_links_removed.csv` with the reason, and both output folders deleted.
     `classify --env-prefix CFA` reads `CFA_IMAGE_FOLDER`, `CFA_IMAGE_PATTERN`, `CFA_SEGMENTATION_FOLDER` and
     `CFA_SEGMENTATION_PATTERN` from `.env` instead (see `.env.example`) and names the run `CFA`. `--scans <ids or file>` classifies only those scans, or all phases of a patient id (e.g. `--scans CFA-2_0012,CFA-2_0040`), in a run named `<run>_scans` unless `--run` is given (then
     `valve_cycle.py --run CFA_scans --patient <id>`). The valves over the

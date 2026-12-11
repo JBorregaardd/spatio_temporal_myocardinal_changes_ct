@@ -9,7 +9,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "comparative_analysis"))
 sys.path.insert(0, str(REPO_ROOT / "LVM_thickness"))
 
-from clean_links import check_links, count_problems, delete_folders, folders_to_exclude, scan_status  # noqa: E402
+from clean_links import (  # noqa: E402
+    check_links,
+    count_problems,
+    delete_folders,
+    folders_to_exclude,
+    read_exclusions,
+    scan_status,
+)
 
 
 def finished(run_dir: Path, patient_id: str, scan: str | None = None) -> None:
@@ -90,3 +97,18 @@ def test_delete_folders_deletes_only_the_given_folders(tmp_path: Path) -> None:
     assert delete_folders(str(run_dir), ["1", "3"]) == ["1"]
     assert not (run_dir / "1").exists()
     assert (run_dir / "2" / "pipeline.log").is_file()
+
+
+def test_excluded_link_is_removed_with_its_reason_and_both_folders(tmp_path: Path) -> None:
+    dirs = run_dirs(tmp_path)
+    for patient_id in ("1", "2"):
+        finished(Path(dirs["CGPS1"]), patient_id, f"scan_{patient_id}")
+    for patient_id in ("10", "20"):
+        finished(Path(dirs["CGPS10"]), patient_id, f"scan_{patient_id}")
+    exclude = tmp_path / "non_diastasis.csv"
+    pd.DataFrame({"CGPS1": ["2"], "CGPS10": ["20"], "reason": ["CGPS10 not diastasis"]}).to_csv(exclude, index=False)
+    checked = check_links(links(("1", "10"), ("2", "20")), dirs, read_exclusions(str(exclude)))
+    assert list(checked["keep"]) == [True, False]
+    assert checked["reason"].iloc[1] == "CGPS10 not diastasis"
+    excluded = folders_to_exclude(checked, dirs)
+    assert list(excluded["CGPS1"]) == ["2"] and list(excluded["CGPS10"]) == ["20"]
