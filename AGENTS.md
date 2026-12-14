@@ -191,8 +191,8 @@
     `main_statistics_df.py --dataset CGPS10`; the ED % R-R from `scan_phases.py` and/or `df/CGPS1_CGPS10_links.csv`): subjects with a corrected EF below the cutoff (default 50 + the lower
     limit of agreement in CFA-2, about 43.7; `--cutoff` to override) are flagged as low EF, saved in
     `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`). Histograms of the CFA-2 EF distribution of the true EF, the
-    uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated, with the true EF as outline, mean,
-    SD and Wasserstein distance to the true EF) are made with `uv run cfa/ef_distributions.py` (after
+    uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated; one panel per estimate over the
+    true EF in grey, mean ± SD of both in each legend; the Wasserstein distance to the true EF only in the CSV) are made with `uv run cfa/ef_distributions.py` (after
     `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`, together with
     `ef_agreement.png/.pdf`: the estimated vs true EF per patient for each method with the identity line, bias and
     95% limits of agreement (one ES step drawn per patient with the calibration weights, `--seed`).
