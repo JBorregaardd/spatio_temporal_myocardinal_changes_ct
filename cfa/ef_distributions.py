@@ -4,10 +4,11 @@
 #   EF_best       the uncorrected proxy, best phase LV volume to the ES volume
 #   Isma'eel      the paper's conversion, 0.782 * EF_best + 20.76
 #   EF_corr       our volumes_plus model, EDV predicted from the best phase volume, its % R-R and the LV myocardium volume, ESV as measured
-# Every method's panel has the true EF as an outline. The predictions are the cross-validated ones of cfa/ef_calibration.py
-# (predictions.csv), so no patient's EF comes from a model fitted on that patient; the ES steps (own end-systole -5/0/+5%) are weighted
-# as in the calibration, so each patient counts once. Each panel gives the mean and SD and the Wasserstein distance to the true EF (the
-# mean shift of EF needed to turn one distribution into the other, in EF points).
+# One panel per estimate, each over the true EF in grey (no panel for the true EF itself). The predictions are the cross-validated
+# ones of cfa/ef_calibration.py (predictions.csv), so no patient's EF comes from a model fitted on that patient; the ES steps (own end-systole -5/0/+5%) are weighted
+# as in the calibration, so each patient counts once. Each panel's legend gives the mean ± SD of the true EF and of the estimate;
+# ef_distributions.csv also has the Wasserstein distance to the true EF (the mean shift of EF needed to turn one distribution into the
+# other, in EF points).
 # A second figure, ef_agreement.png/.pdf, shows how well each estimate matches the true EF of the same patient: the estimated vs true EF,
 # one panel per method, with the identity line, the bias and the 95% limits of agreement (weighted over the ES steps, as performance.csv);
 # each patient is one point, at one ES step drawn with the calibration weights (--seed).
@@ -27,6 +28,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.colors import to_rgba  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 from scipy.stats import wasserstein_distance  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -100,7 +103,7 @@ def distribution_table(predictions: pd.DataFrame) -> pd.DataFrame:
 
 
 def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
-    """Histograms of the approaches on a shared EF axis, each method with the true EF as an outline.
+    """Histograms of the three estimates on a shared EF axis, each over the true EF in grey.
 
     Args:
         predictions: ``predictions.csv`` of ``ef_calibration.py``.
@@ -113,45 +116,44 @@ def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
     low = np.floor(np.nanpercentile(values, 0.2) / BIN_WIDTH) * BIN_WIDTH
     high = np.ceil(np.nanpercentile(values, 99.8) / BIN_WIDTH) * BIN_WIDTH
     bins = np.arange(low, high + BIN_WIDTH, BIN_WIDTH)
-    truth = predictions["ef_true"].to_numpy(dtype=float)
-    true_counts = np.histogram(np.clip(truth, low, high), bins, weights=weights)[0]
-    ymax = 1.08 * max(
-        np.histogram(np.clip(predictions[column], low, high), bins, weights=weights)[0].max() for column in APPROACHES
-    )
+    counts = {
+        column: np.histogram(np.clip(predictions[column], low, high), bins, weights=weights)[0] for column in APPROACHES
+    }
+    ymax = 1.15 * max(c.max() for c in counts.values())
+    stats = stats.set_index("approach")
+    true = stats.loc["ef_true"]
 
-    fig, axes = plt.subplots(len(APPROACHES), 1, figsize=(6.4, 7.2), sharex=True, sharey=True)
-    for ax, row in zip(axes, stats.itertuples()):
-        is_true = row.approach == "ef_true"
-        column = np.clip(predictions[row.approach].to_numpy(dtype=float), low, high)
-        ax.hist(
-            column,
-            bins,
-            weights=weights,
-            color=TRUE_COLOR if is_true else METHOD_COLOR,
-            alpha=0.45 if is_true else 0.8,
-            edgecolor="white",
-            linewidth=0.6,
-        )
-        if not is_true:
-            ax.stairs(true_counts, bins, color=TRUE_COLOR, linewidth=1.4, label="True EF")
-            ax.axvline(stats.loc[0, "mean"], color=TRUE_COLOR, linewidth=1, linestyle="--")
-        ax.axvline(row.mean, color=TEXT_COLOR if is_true else METHOD_COLOR, linewidth=1.2)
-        text = f"mean {row.mean:.1f} ± {row.sd:.1f}"
-        if not is_true:
-            text += f"\nWasserstein to true {row.wasserstein:.1f}"
-        ax.text(0.99, 0.92, text, transform=ax.transAxes, ha="right", va="top", fontsize=8, color=TEXT_COLOR)
-        ax.set_title(row.label, loc="left", fontsize=9.5, color=TEXT_COLOR)
+    fig, axes = plt.subplots(len(MODELS), 1, figsize=(6.6, 6.4), sharex=True, sharey=True)
+    for ax, column in zip(axes, MODELS):
+        row = stats.loc[column]
+        ax.stairs(counts["ef_true"], bins, fill=True, color=TRUE_COLOR, alpha=0.18, linewidth=0)
+        ax.stairs(counts[column], bins, fill=True, color=METHOD_COLOR, alpha=0.55, linewidth=0)
+        ax.stairs(counts[column], bins, color=METHOD_COLOR, linewidth=1.3)
+        ax.stairs(counts["ef_true"], bins, color=TRUE_COLOR, linewidth=1.3)
+        ax.axvline(true["mean"], color=TRUE_COLOR, linewidth=1.1, linestyle="--")
+        ax.axvline(row["mean"], color=METHOD_COLOR, linewidth=1.3)
+        handles = [
+            Patch(facecolor=to_rgba(TRUE_COLOR, 0.18), edgecolor=TRUE_COLOR, linewidth=1.3),
+            Patch(facecolor=to_rgba(METHOD_COLOR, 0.55), edgecolor=METHOD_COLOR, linewidth=1.3),
+        ]
+        labels = [
+            f"True EF: {true['mean']:.1f} ± {true['sd']:.1f}%",
+            f"Estimate: {row['mean']:.1f} ± {row['sd']:.1f}%",
+        ]
+        ax.legend(handles, labels, frameon=False, fontsize=8, loc="upper left", handlelength=1.4, borderaxespad=0.2)
+        ax.set_title(row["label"], loc="left", fontsize=9.5, color=TEXT_COLOR, pad=4)
         ax.set_ylim(0, ymax)
+        ax.set_xlim(low, high)
         ax.set_ylabel("Patients", fontsize=8.5, color=TEXT_COLOR)
         ax.spines[["top", "right"]].set_visible(False)
+        ax.spines[["left", "bottom"]].set_color("#bbbbbb")
         ax.tick_params(labelsize=8, colors="#666666")
-        ax.grid(axis="y", color="#e6e6e6", linewidth=0.6)
+        ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
         ax.set_axisbelow(True)
-    axes[1].legend(frameon=False, fontsize=8, loc="upper left")
     axes[-1].set_xlabel("Ejection fraction (%)", fontsize=9, color=TEXT_COLOR)
     fig.suptitle(
-        f"EF distribution in CFA-2 by approach (n = {stats.loc[0, 'n_patients']}, cross-validated)",
-        fontsize=10.5,
+        f"EF distribution in CFA-2 (n = {int(true['n_patients'])}, cross-validated; mean ± SD, lines at the means)",
+        fontsize=10,
         color=TEXT_COLOR,
     )
     fig.tight_layout()
