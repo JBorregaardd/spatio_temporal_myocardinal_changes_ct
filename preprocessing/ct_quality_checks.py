@@ -1,6 +1,11 @@
 """Image quality checks of contrast-enhanced cardiac CT scans, run over the whole dataset in parallel.
 
-For every patient with both a CT image and a TotalSegmentator heart-chambers segmentation two checks are computed:
+The checks run on the scans the LVM thickness pipeline finished: every patient folder with a done.json in the run folder
+output/<dataset>_<mm>mm/ (written by main_pipeline.py, after clean_links.py has removed the excluded links), so the
+quality checks cover exactly the final data. Each scan's CT image and segmentation are the ones recorded in its
+done.json; for runs from before the inputs were recorded they are found with the <dataset>_IMAGE_FOLDER/_PATTERN and
+<dataset>_SEGMENTATION_FOLDER/_PATTERN variables in .env if set (e.g. CGPS1, CGPS10), else with IMAGE_FOLDER and
+SEGMENTATION_FOLDER. Two checks are computed per scan:
 
 - k: the number of t-tests, out of n_iter, in which the myocardium and RV HU-values were not significantly
   different. k = 0 means there is probably contrast between the RV and the myocardium; k > 0 is evidence of
@@ -13,11 +18,12 @@ For every patient with both a CT image and a TotalSegmentator heart-chambers seg
 
 The results are written to <PROJECT_ROOT>/df/preprocessing/<dataset>_ct_quality.csv
 
-Examples: uv run preprocessing/ct_quality_checks.py --dataset ImageCAS_1-200 --workers 4
+Examples: uv run preprocessing/ct_quality_checks.py --dataset CGPS1 --aorta-exclusion-mm 0 --workers 4
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -31,7 +37,7 @@ import SimpleITK as sitk
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 
-from pipeline import discover_patients, load_environment  # noqa: E402
+from pipeline import AORTA_EXCLUSION_MM, DONE_MARKER, DataSource, load_environment, run_output_dir  # noqa: E402
 
 MYO_ID = 1
 RV_ID = 5
@@ -113,7 +119,16 @@ def process_patient(patient_id: str, image_path: str, segmentation_path: str, n_
     Returns:
         One result row; error holds the error message if the patient failed.
     """
-    row: dict[str, object] = {"patient_id": patient_id, "k": None, "snr": None, "cnr": None, "cv": None, "error": None}
+    row: dict[str, object] = {
+        "patient_id": patient_id,
+        "k": None,
+        "snr": None,
+        "cnr": None,
+        "cv": None,
+        "error": None,
+        "image": image_path,
+        "segmentation": segmentation_path,
+    }
     try:
         image_sitk = sitk.ReadImage(image_path)
         spc_x, spc_y, spc_z = image_sitk.GetSpacing()
@@ -129,12 +144,70 @@ def process_patient(patient_id: str, image_path: str, segmentation_path: str, n_
     return row
 
 
+def finished_patients(run_folder: str) -> list[str]:
+    """Ids of the patient folders in a pipeline run folder that have a done.json, numeric ids in numeric order.
+
+    Args:
+        run_folder: Run folder of the LVM thickness pipeline, ``output/<dataset>_<mm>mm``.
+
+    Returns:
+        Patient ids.
+    """
+    ids = [name for name in os.listdir(run_folder) if os.path.isfile(os.path.join(run_folder, name, DONE_MARKER))]
+    return sorted(ids, key=lambda pid: (0, int(pid), "") if pid.isdigit() else (1, 0, pid))
+
+
+def dataset_inputs(dataset: str, data: DataSource) -> DataSource:
+    """Where to find the scans of a run without recorded inputs: the ``<dataset>_*`` variables if set, else ``data``.
+
+    Args:
+        dataset: Dataset name, e.g. ``CGPS1``.
+        data: Data source from ``IMAGE_FOLDER`` and ``SEGMENTATION_FOLDER``.
+
+    Returns:
+        The data source to fall back to.
+    """
+    fields = ("image_folder", "segmentation_folder", "image_pattern", "segmentation_pattern")
+    values = {field: os.environ.get(f"{dataset}_{field.upper()}") for field in fields}
+    return DataSource(**values) if all(values.values()) else data
+
+
+def recorded_inputs(patient_dir: str, patient_id: str, fallback: DataSource) -> tuple[str, str]:
+    """The CT image and segmentation a patient's pipeline run was made from, as recorded in its done.json.
+
+    Args:
+        patient_dir: The patient's folder in the run folder.
+        patient_id: Dataset id.
+        fallback: Data source for inputs the done.json does not record (runs from before they were recorded).
+
+    Returns:
+        Tuple of (image path, segmentation path).
+    """
+    with open(os.path.join(patient_dir, DONE_MARKER)) as f:
+        recorded = json.load(f)
+    image = recorded.get("image") or fallback.image_path(patient_id)
+    segmentation = recorded.get("segmentation") or fallback.segmentation_path(patient_id)
+    return image, segmentation
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
-    parser = argparse.ArgumentParser(description="Compute RV contrast and CNR for every scan in the dataset.")
-    parser.add_argument(
-        "--dataset", required=True, help="Dataset name; results go to df/preprocessing/<dataset>_ct_quality.csv."
+    parser = argparse.ArgumentParser(
+        description="Compute RV contrast and CNR for every scan the LVM thickness pipeline finished."
     )
+    parser.add_argument(
+        "--dataset",
+        required=True,
+        help="Dataset name of the pipeline run, as given to main_pipeline.py; results go to "
+        "df/preprocessing/<dataset>_ct_quality.csv.",
+    )
+    parser.add_argument(
+        "--aorta-exclusion-mm",
+        type=float,
+        default=AORTA_EXCLUSION_MM,
+        help=f"Aortic exclusion distance of the run to read the scans from (default: {AORTA_EXCLUSION_MM}).",
+    )
+    parser.add_argument("--output-dir", default=None, help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
     parser.add_argument("--workers", type=int, default=None, help="Patients processed at once (default: CPU count).")
     parser.add_argument("--n-iter", type=int, default=100, help="Number of t-tests per patient (default: 100).")
     return parser.parse_args()
@@ -149,17 +222,22 @@ def main() -> int:
     args = parse_args()
     root, data = load_environment()
 
-    patients = discover_patients(data)
+    run_folder = run_output_dir(root, args.dataset, args.aorta_exclusion_mm, args.output_dir)
+    if not os.path.isdir(run_folder):
+        raise SystemExit(f"[ERROR] Run folder not found: {run_folder}")
+    patients = finished_patients(run_folder)
     if not patients:
-        raise SystemExit(f"[ERROR] No patients found in {data.image_folder} and {data.segmentation_folder}")
+        raise SystemExit(f"[ERROR] No finished patients ({DONE_MARKER}) found in {run_folder}")
+    fallback = dataset_inputs(args.dataset, data)
+    inputs = {pid: recorded_inputs(os.path.join(run_folder, pid), pid, fallback) for pid in patients}
 
     workers = max(1, min(args.workers or os.cpu_count() or 1, len(patients)))
-    print(f"Found {len(patients)} patients, running with {workers} workers", flush=True)
+    print(f"Found {len(patients)} finished patients in {run_folder}, running with {workers} workers", flush=True)
 
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [
-            pool.submit(process_patient, pid, data.image_path(pid), data.segmentation_path(pid), args.n_iter)
+            pool.submit(process_patient, pid, *inputs[pid], args.n_iter)
             for pid in patients
         ]
         for i, future in enumerate(as_completed(futures), start=1):
