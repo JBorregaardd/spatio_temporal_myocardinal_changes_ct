@@ -189,7 +189,8 @@
     default 50). The `volumes_plus` model (EDV from the best phase LV volume, its % R-R and the LV myocardium volume; ESV as measured)
     is applied to CGPS10 with `uv run cfa/apply_ef_calibration.py` (after `ef_calibration.py` and
     `main_statistics_df.py --dataset CGPS10`; the ED % R-R from `scan_phases.py` and/or `df/CGPS1_CGPS10_links.csv`): subjects with a corrected EF below the cutoff (default 50 + the lower
-    limit of agreement in CFA-2, about 43.7; `--cutoff` to override) are flagged as low EF, saved in
+    limit of agreement in CFA-2, about 42.1; `--cutoff` to override; `--segmentation-bias 9.13` also subtracts the TotalSegmentator
+    underestimation of the EF) are flagged as low EF, saved in
     `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`, `no_ef.csv` with the subjects without a valid EF and why (no ES scan,
     negative corrected EF, which is handled like a missing ES scan and not flagged, or a missing input), and `ef_cutoff.png`: histogram of the corrected EF with
     the cutoff and the 50% threshold, the flagged subjects highlighted). The low-EF and normal-EF groups are compared with
