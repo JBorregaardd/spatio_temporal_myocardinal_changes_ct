@@ -15,7 +15,7 @@
 # (histogram of the corrected EF with the cutoff and the 50% threshold; the subjects below the cutoff are highlighted), and no_ef.csv
 # (the subjects of the patient summary without a valid EF, with the reason: no ES scan, negative EF or a missing input).
 # e.g. uv run cfa/apply_ef_calibration.py
-#      uv run cfa/apply_ef_calibration.py --cutoff 42.5
+#      uv run cfa/apply_ef_calibration.py --cutoff 32.97
 #################################################################################################################################################
 
 import argparse
