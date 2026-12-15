@@ -196,7 +196,7 @@
     average and maximum thickness, MadWT, SLR, LV myocardium volume, mass and mass index, LV volumes, sphericity) the mean ± SD
     and median [IQR] per group, the difference with 95% CI, Cohen's d and Welch and Mann-Whitney p-values (Holm-adjusted),
     overall and per sex, saved as `group_comparison.csv/.png` in `df/cfa/CGPS10_ef/groups/`. The mean segment wall thickness of the
-    groups as bullseyes (women and men with normal and low EF, and the difference low - normal per sex with Holm-adjusted
+    groups as bullseyes (women and men with normal and low EF, and the relative difference 100 * (low - normal) / normal in % per sex with Holm-adjusted
     Mann-Whitney tests per segment) is plotted with `uv run cfa/low_ef_bullseye.py` (`--statistic median_thickness`,
     `mean_thickness` or `max_thickness`; reads the dataset's `statistics_thickness_per_segment.csv`), saved as
     `low_ef_bullseye_<statistic>.png/_difference.png/.csv` in the same folder. Histograms of the CFA-2 EF distribution of the true EF, the

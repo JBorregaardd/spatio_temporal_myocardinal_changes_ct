@@ -5,11 +5,13 @@
 # statistics_thickness_per_segment.csv of measurements/main_statistics_df.py and the segments are averaged per group.
 # Figure 1, low_ef_bullseye_<statistic>.png: four bullseyes in one row, women with normal EF, women with low EF, men with normal EF and men
 # with low EF, on one shared sequential colour scale (mm).
-# Figure 2, low_ef_bullseye_<statistic>_difference.png: the difference low - normal EF per segment (mm) for women and men, on a shared,
+# Figure 2, low_ef_bullseye_<statistic>_difference.png: the relative difference 100 * (low - normal) / normal EF per segment (%) for
+# women and men, on a shared,
 # symmetric diverging colour scale; each segment is labelled with the difference and marked with * when the Mann-Whitney p-value,
 # Holm-adjusted over the 16 segments of that sex, is below 0.05.
 # The apex (segment 17) is greyed out, as in repeated_measures/bullseye/bullseye_segment_delta.py.
-# Saves both figures and low_ef_bullseye_<statistic>.csv (n, mean and SD per group and segment, and the difference with its p-values) in
+# Saves both figures and low_ef_bullseye_<statistic>.csv (n, mean and SD per group and segment, and the difference in mm and % with its
+# p-values) in
 # <PROJECT_ROOT>/df/cfa/<dataset>_ef/groups/.
 # e.g. uv run cfa/low_ef_bullseye.py
 #      uv run cfa/low_ef_bullseye.py --statistic max_thickness
@@ -92,7 +94,7 @@ def group_summary(table: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         One row per sex and segment 1-16 with ``n_<group>``, ``mean_<group>``, ``sd_<group>`` for both EF groups,
-        ``difference`` (mean low - mean normal), ``p_mannwhitney`` and ``p_mannwhitney_holm`` (Holm over the segments
+        ``difference`` (mean low - mean normal, mm), ``difference_pct`` (100 * difference / mean normal), ``p_mannwhitney`` and ``p_mannwhitney_holm`` (Holm over the segments
         of the sex).
     """
     rows = []
@@ -111,6 +113,7 @@ def group_summary(table: pd.DataFrame) -> pd.DataFrame:
                     f"sd_{group}": values[group].std(ddof=1) if len(values[group]) > 1 else np.nan,
                 }
             row["difference"] = row["mean_low"] - row["mean_normal"]
+            row["difference_pct"] = 100 * row["difference"] / row["mean_normal"]
             row["p_mannwhitney"] = (
                 stats.mannwhitneyu(values["low"], values["normal"]).pvalue
                 if len(values["low"]) > 1 and len(values["normal"]) > 1
@@ -159,7 +162,7 @@ def mean_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figu
 
 
 def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figure:
-    """Two bullseyes of the difference low - normal EF of the mean segment thickness, women and men.
+    """Two bullseyes of the relative difference low - normal EF of the mean segment thickness (%), women and men.
 
     Args:
         summary: Output of ``group_summary``.
@@ -169,8 +172,8 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
     Returns:
         The figure.
     """
-    vmax = float(np.nanmax(np.abs(summary["difference"]))) if summary["difference"].notna().any() else 1.0
-    vmax = max(vmax, 0.1)
+    vmax = float(np.nanmax(np.abs(summary["difference_pct"]))) if summary["difference_pct"].notna().any() else 1.0
+    vmax = max(vmax, 1.0)
     norm = Normalize(vmin=-vmax, vmax=vmax)
     sexes = list(SEX_TITLES)[::-1]
     fig, axes = plt.subplots(
@@ -178,14 +181,14 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
     )
     for ax, sex in zip(axes, sexes):
         rows = summary[summary["sex"] == sex].set_index("segment").reindex(WALL_SEGMENTS)
-        values = rows["difference"].to_numpy(dtype=float)
+        values = rows["difference_pct"].to_numpy(dtype=float)
         draw_bullseye(
             ax,
             values,
             norm,
             DIFFERENCE_CMAP,
             f"{SEX_TITLES[sex]}\n(low EF n = {int(rows['n_low'].max())}, normal n = {int(rows['n_normal'].max())})",
-            label_format="{:+.2f}",
+            label_format="{:+.1f}%",
         )
         significant = rows["p_mannwhitney_holm"].to_numpy(dtype=float) < ALPHA
         for text, star in zip(ax.texts, significant):
@@ -199,9 +202,9 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
         aspect=30,
         pad=0.04,
     )
-    colorbar.set_label(f"Low − normal EF, segment {STATISTICS[statistic]} thickness (mm)")
+    colorbar.set_label(f"(Low − normal EF) / normal EF, segment {STATISTICS[statistic]} thickness (%)")
     fig.suptitle(
-        f"{dataset}: difference in wall thickness, low − normal EF\n"
+        f"{dataset}: relative difference in wall thickness, low vs normal EF\n"
         f"(* Mann-Whitney p < {ALPHA:g}, Holm-adjusted over the 16 segments)",
         fontsize=13,
     )
