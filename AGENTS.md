@@ -191,7 +191,11 @@
     `main_statistics_df.py --dataset CGPS10`; the ED % R-R from `scan_phases.py` and/or `df/CGPS1_CGPS10_links.csv`): subjects with a corrected EF below the cutoff (default 50 + the lower
     limit of agreement in CFA-2, about 43.7; `--cutoff` to override) are flagged as low EF, saved in
     `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`, and `ef_cutoff.png`: histogram of the corrected EF with
-    the cutoff and the 50% threshold, the flagged subjects highlighted). Histograms of the CFA-2 EF distribution of the true EF, the
+    the cutoff and the 50% threshold, the flagged subjects highlighted). The low-EF and normal-EF groups are compared with
+    `uv run cfa/low_ef_groups.py` (after `apply_ef_calibration.py`): per measurement of the patient summary (age, BSA, EF,
+    average and maximum thickness, MadWT, SLR, LV myocardium volume, mass and mass index, LV volumes, sphericity) the mean ± SD
+    and median [IQR] per group, the difference with 95% CI, Cohen's d and Welch and Mann-Whitney p-values (Holm-adjusted),
+    overall and per sex, saved as `group_comparison.csv/.png` in `df/cfa/CGPS10_ef/groups/`. Histograms of the CFA-2 EF distribution of the true EF, the
     uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated; one panel per estimate over the
     true EF in grey, mean ± SD of both in each legend; the Wasserstein distance to the true EF only in the CSV) are made with `uv run cfa/ef_distributions.py` (after
     `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`, together with
