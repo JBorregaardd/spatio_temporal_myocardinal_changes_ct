@@ -9,7 +9,8 @@
 # The cutoff is by default the EF threshold (50%) plus the lower limit of agreement of volumes_plus in CFA-2 (performance.csv, about
 # 50 - 6.3 = 43.7%): a subject below it has a true EF below the threshold with about 97.5% probability (one-sided).
 # Saves in <PROJECT_ROOT>/df/cfa/<dataset>_ef/: ef.csv (one row per subject with the inputs, the proxy, paper and volumes_plus EF, the
-# predicted EDV and ESV and low_ef) and summary.csv (distribution of each EF, number flagged overall and per sex).
+# predicted EDV and ESV and low_ef), summary.csv (distribution of each EF, number flagged overall and per sex) and ef_cutoff.png
+# (histogram of the corrected EF with the cutoff and the 50% threshold; the subjects below the cutoff are highlighted).
 # e.g. uv run cfa/apply_ef_calibration.py
 #      uv run cfa/apply_ef_calibration.py --cutoff 42.5
 #################################################################################################################################################
@@ -19,8 +20,13 @@ import os
 import sys
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
@@ -39,6 +45,11 @@ TERMS = [
     *(f"edv_{feature.removesuffix('_ml')}" for feature in EDV_FEATURES),
 ]
 LINKS_FILE = Path("df", "CGPS1_CGPS10_links.csv")
+EF_COLOR = "#257de0"
+LOW_COLOR = "#d95f30"
+GREY = "#666666"
+TEXT_COLOR = "#191919"
+BIN_WIDTH = 2.0
 
 
 def normalize_id(value: object) -> str:
@@ -173,6 +184,81 @@ def summarize(table: pd.DataFrame, cutoff: float) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path) -> None:
+    """Histogram of the corrected EF with the low-EF cutoff and the EF threshold.
+
+    The bins are aligned on the cutoff, so every bar is either fully below it (flagged) or above it.
+
+    Args:
+        table: Output of ``apply_model``.
+        cutoff: Low-EF cutoff (%).
+        dataset: Dataset name for the title.
+        path: Output PNG.
+    """
+    values = table[f"ef_{MODEL}"].to_numpy(dtype=float)
+    low = cutoff - np.ceil((cutoff - np.nanpercentile(values, 0.2)) / BIN_WIDTH) * BIN_WIDTH
+    high = cutoff + np.ceil((np.nanpercentile(values, 99.8) - cutoff) / BIN_WIDTH) * BIN_WIDTH
+    low, high = min(low, cutoff - 3 * BIN_WIDTH), max(high, EF_THRESHOLD + 3 * BIN_WIDTH)
+    bins = np.arange(low, high + BIN_WIDTH / 2, BIN_WIDTH)
+    counts = np.histogram(np.clip(values, low, high - 1e-9), bins)[0]
+    below = bins[:-1] < cutoff
+    n_low = int((values < cutoff).sum())
+
+    fig, ax = plt.subplots(figsize=(6.8, 3.8))
+    ax.bar(
+        bins[:-1],
+        counts,
+        width=BIN_WIDTH,
+        align="edge",
+        color=np.where(below, LOW_COLOR, EF_COLOR),
+        alpha=0.75,
+        edgecolor="white",
+        linewidth=0.6,
+    )
+    ax.axvline(cutoff, color=LOW_COLOR, linewidth=1.4)
+    ax.axvline(EF_THRESHOLD, color=GREY, linewidth=1.1, linestyle="--")
+    ymax = 1.18 * max(counts.max(), 1)
+    ax.text(cutoff, ymax, f" cutoff {cutoff:.1f}%", color=TEXT_COLOR, fontsize=8, ha="left", va="top")
+    ax.text(EF_THRESHOLD, 0.9 * ymax, f" EF {EF_THRESHOLD:g}%", color=GREY, fontsize=8, ha="left", va="top")
+
+    sex_text = ""
+    if "sex" in table.columns:
+        parts = []
+        for name, code in (("men", 0), ("women", 1)):
+            group = table[table["sex"] == code]
+            if len(group):
+                parts.append(f"{name} {int(group['low_ef'].sum())}/{len(group)}")
+        sex_text = f" ({', '.join(parts)})" if parts else ""
+    handles = [
+        Patch(facecolor=LOW_COLOR, alpha=0.75),
+        Patch(facecolor=EF_COLOR, alpha=0.75),
+    ]
+    labels = [
+        f"Low EF: {n_low} of {len(values)} ({100 * n_low / len(values):.1f}%){sex_text}",
+        f"Above cutoff: {len(values) - n_low}",
+    ]
+    ax.legend(handles, labels, frameon=False, fontsize=8, loc="upper right", handlelength=1.2)
+    ax.set_xlim(low, high)
+    ax.set_ylim(0, ymax * 1.05)
+    ax.set_xlabel(r"Corrected ejection fraction, $EF_{corr}$ (%)", fontsize=9, color=TEXT_COLOR)
+    ax.set_ylabel("Subjects", fontsize=9, color=TEXT_COLOR)
+    ax.set_title(
+        f"{dataset}: corrected EF (n = {len(values)}, mean ± SD {np.nanmean(values):.1f} ± "
+        f"{np.nanstd(values, ddof=1):.1f}%)",
+        loc="left",
+        fontsize=10,
+        color=TEXT_COLOR,
+    )
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.spines[["left", "bottom"]].set_color("#bbbbbb")
+    ax.tick_params(labelsize=8, colors=GREY)
+    ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
+    ax.set_axisbelow(True)
+    fig.tight_layout()
+    fig.savefig(path, dpi=300)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     root, _ = load_environment()
 
@@ -274,6 +360,7 @@ if __name__ == "__main__":
     ]
     result[columns].to_csv(output_dir / "ef.csv", index=False)
     stats.to_csv(output_dir / "summary.csv", index=False)
+    plot_cutoff(result, cutoff, args.dataset, output_dir / "ef_cutoff.png")
 
     print(f"\nEF distribution and subjects below {cutoff:.1f}%:\n{stats.round(1).to_string(index=False)}")
     flagged = result[result["low_ef"]].sort_values(f"ef_{MODEL}")
