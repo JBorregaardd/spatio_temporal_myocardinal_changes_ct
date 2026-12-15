@@ -261,35 +261,26 @@ def plot_cutoff(
     ymax = 1.3 * max(counts.max(), 1)
     loa_text = f"{loa_low:+.2f}".replace("-", "−")
     lines = [
-        (EF_THRESHOLD, GREY, "--", 0.97, f"{EF_THRESHOLD:g}%: usual threshold for a low EF"),
+        (EF_THRESHOLD, GREY, "--", 0.97, "Usual threshold for a low EF"),
         (
             corrected,
             LOW_COLOR if same else TEXT_COLOR,
             "-" if same else "-.",
             0.89,
-            f"{corrected:.2f}%: corrected with CFA-2, {EF_THRESHOLD:g}% + lower limit of agreement "
-            f"({loa_text})" + (" (cutoff used)" if same else ""),
+            f"{EF_THRESHOLD:g}% + CFA-2 limit of agreement ({loa_text}%)" + (", cutoff used" if same else ""),
         ),
     ]
     if not same:
         reason = (
-            f"also corrected for the TotalSegmentator bias (−{segmentation_bias:.2f}), cutoff used"
+            f"TotalSegmentator bias (−{segmentation_bias:.2f}%), cutoff used"
             if segmentation_bias and abs(cutoff - (corrected - segmentation_bias)) < 0.005
-            else "cutoff used to flag a low EF"
+            else "Cutoff used"
         )
-        lines.append((cutoff, LOW_COLOR, "-", 0.81, f"{cutoff:.2f}%: {reason}"))
+        lines.append((cutoff, LOW_COLOR, "-", 0.81, reason))
     for x, color, style, height, _ in lines:
         ax.axvline(x, color=color, linewidth=1.4 if color == LOW_COLOR else 1.1, linestyle=style)
         ax.text(x, height * ymax, f" {x:.2f}%" if x != EF_THRESHOLD else f" {x:g}%", color=TEXT_COLOR, fontsize=8)
 
-    sex_text = ""
-    if "sex" in table.columns:
-        parts = []
-        for name, code in (("men", 0), ("women", 1)):
-            group = table[table["sex"] == code]
-            if len(group):
-                parts.append(f"{name} {int(group['low_ef'].sum())}/{len(group)}")
-        sex_text = f" ({', '.join(parts)})" if parts else ""
     handles = [
         Patch(facecolor=LOW_COLOR, alpha=0.75),
         Patch(facecolor=EF_COLOR, alpha=0.75),
@@ -299,8 +290,8 @@ def plot_cutoff(
         ),
     ]
     labels = [
-        f"Low EF (< {cutoff:.2f}%): {n_low} of {len(values)} ({100 * n_low / len(values):.1f}%){sex_text}",
-        f"Above cutoff: {len(values) - n_low}",
+        f"Low EF: {n_low} ({100 * n_low / len(values):.1f}%)",
+        f"Normal EF: {len(values) - n_low}",
         *(label for *_, label in lines),
     ]
     ax.legend(
