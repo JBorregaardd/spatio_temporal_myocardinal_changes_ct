@@ -217,9 +217,9 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path) ->
     )
     ax.axvline(cutoff, color=LOW_COLOR, linewidth=1.4)
     ax.axvline(EF_THRESHOLD, color=GREY, linewidth=1.1, linestyle="--")
-    ymax = 1.18 * max(counts.max(), 1)
-    ax.text(cutoff, ymax, f" cutoff {cutoff:.1f}%", color=TEXT_COLOR, fontsize=8, ha="left", va="top")
-    ax.text(EF_THRESHOLD, 0.9 * ymax, f" EF {EF_THRESHOLD:g}%", color=GREY, fontsize=8, ha="left", va="top")
+    ymax = 1.3 * max(counts.max(), 1)
+    ax.text(cutoff, 0.72 * ymax, f" cutoff {cutoff:.1f}%", color=TEXT_COLOR, fontsize=8, ha="left", va="top")
+    ax.text(EF_THRESHOLD, 0.64 * ymax, f" EF {EF_THRESHOLD:g}%", color=GREY, fontsize=8, ha="left", va="top")
 
     sex_text = ""
     if "sex" in table.columns:
@@ -237,7 +237,19 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path) ->
         f"Low EF: {n_low} of {len(values)} ({100 * n_low / len(values):.1f}%){sex_text}",
         f"Above cutoff: {len(values) - n_low}",
     ]
-    ax.legend(handles, labels, frameon=False, fontsize=8, loc="upper right", handlelength=1.2)
+    ax.legend(
+        handles,
+        labels,
+        frameon=True,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=1.0,
+        fontsize=8,
+        loc="upper left",
+        borderaxespad=0.0,
+        bbox_to_anchor=(0.015, 1.0),
+        handlelength=1.2,
+    )
     ax.set_xlim(low, high)
     ax.set_ylim(0, ymax * 1.05)
     ax.set_xlabel(r"Corrected ejection fraction, $EF_{corr}$ (%)", fontsize=9, color=TEXT_COLOR)
