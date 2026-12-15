@@ -8,9 +8,12 @@
 # coefficients from df/cfa/ef_calibration_own/coefficients.csv.
 # The cutoff is by default the EF threshold (50%) plus the lower limit of agreement of volumes_plus in CFA-2 (performance.csv, about
 # 50 - 6.3 = 43.7%): a subject below it has a true EF below the threshold with about 97.5% probability (one-sided).
+# A negative corrected EF (ES volume larger than the predicted EDV) is not a valid EF: such subjects are not flagged but handled like the
+# subjects without an ES scan, i.e. left out of ef.csv, the summary, the plot and the group analyses.
 # Saves in <PROJECT_ROOT>/df/cfa/<dataset>_ef/: ef.csv (one row per subject with the inputs, the proxy, paper and volumes_plus EF, the
 # predicted EDV and ESV and low_ef), summary.csv (distribution of each EF, number flagged overall and per sex) and ef_cutoff.png
-# (histogram of the corrected EF with the cutoff and the 50% threshold; the subjects below the cutoff are highlighted).
+# (histogram of the corrected EF with the cutoff and the 50% threshold; the subjects below the cutoff are highlighted), and no_ef.csv
+# (the subjects of the patient summary without a valid EF, with the reason: no ES scan, negative EF or a missing input).
 # e.g. uv run cfa/apply_ef_calibration.py
 #      uv run cfa/apply_ef_calibration.py --cutoff 42.5
 #################################################################################################################################################
@@ -146,6 +149,34 @@ def apply_model(table: pd.DataFrame, coefficients: np.ndarray, cutoff: float) ->
     table[f"ef_{MODEL}"] = predict(MODEL, {MODEL: coefficients}, table)
     table["low_ef"] = table[f"ef_{MODEL}"] < cutoff
     return table
+
+
+def no_ef_table(table: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
+    """The subjects without a valid corrected EF and why.
+
+    Args:
+        table: Output of ``cgps10_table`` (all subjects of the patient summary).
+        result: Output of ``apply_model``.
+
+    Returns:
+        One row per subject without a valid EF with ``patient_id``, ``ef_volumes_plus`` (when computed) and ``reason``:
+        ``no ES scan``, ``negative EF`` or ``missing <inputs>``.
+    """
+    computed = result.set_index("patient_id")[f"ef_{MODEL}"]
+    rows = []
+    for _, row in table.iterrows():
+        ef = computed.get(row["patient_id"], np.nan)
+        if pd.isna(row["v_es_ml"]):
+            reason = "no ES scan"
+        elif np.isfinite(ef) and ef < 0:
+            reason = "negative EF"
+        elif np.isfinite(ef):
+            continue
+        else:
+            missing = [column for column in ("ef_proxy", *EDV_FEATURES) if pd.isna(row[column])]
+            reason = f"missing {', '.join(missing)}"
+        rows.append({"patient_id": row["patient_id"], f"ef_{MODEL}": ef, "reason": reason})
+    return pd.DataFrame(rows, columns=["patient_id", f"ef_{MODEL}", "reason"])
 
 
 def summarize(table: pd.DataFrame, cutoff: float) -> pd.DataFrame:
@@ -335,7 +366,10 @@ if __name__ == "__main__":
         f"{table['best_phase_pct'].notna().sum()} with the ED % R-R"
     )
     result = apply_model(table, coefficients, cutoff)
-    print(f"{len(result)} subjects with all inputs")
+    no_ef = no_ef_table(table, result)
+    result = result[result[f"ef_{MODEL}"] >= 0]
+    print(f"{len(result)} subjects with a valid EF; {len(no_ef)} without:")
+    print(no_ef["reason"].value_counts().to_string())
     if result.empty:
         raise SystemExit(
             "No subject has all inputs; check that the patient ids of the summary match those of the ED % R-R sources."
@@ -372,6 +406,7 @@ if __name__ == "__main__":
     ]
     result[columns].to_csv(output_dir / "ef.csv", index=False)
     stats.to_csv(output_dir / "summary.csv", index=False)
+    no_ef.to_csv(output_dir / "no_ef.csv", index=False)
     plot_cutoff(result, cutoff, args.dataset, output_dir / "ef_cutoff.png")
 
     print(f"\nEF distribution and subjects below {cutoff:.1f}%:\n{stats.round(1).to_string(index=False)}")
