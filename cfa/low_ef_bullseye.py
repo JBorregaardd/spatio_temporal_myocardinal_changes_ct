@@ -6,12 +6,9 @@
 # Figure 1, low_ef_bullseye_<statistic>.png: four bullseyes in one row, women with normal EF, women with low EF, men with normal EF and men
 # with low EF, on one shared sequential colour scale (mm).
 # Figure 2, low_ef_bullseye_<statistic>_difference.png: the relative difference 100 * (low - normal) / normal EF per segment (%) for
-# women and men, on a shared,
-# symmetric diverging colour scale; each segment is labelled with the difference and marked with * when the Mann-Whitney p-value,
-# Holm-adjusted over the 16 segments of that sex, is below 0.05.
+# women and men, on a shared, symmetric diverging colour scale.
 # The apex (segment 17) is greyed out, as in repeated_measures/bullseye/bullseye_segment_delta.py.
-# Saves both figures and low_ef_bullseye_<statistic>.csv (n, mean and SD per group and segment, and the difference in mm and % with its
-# p-values) in
+# Saves both figures and low_ef_bullseye_<statistic>.csv (n, mean and SD per group and segment, and the difference in mm and %) in
 # <PROJECT_ROOT>/df/cfa/<dataset>_ef/groups/.
 # e.g. uv run cfa/low_ef_bullseye.py
 #      uv run cfa/low_ef_bullseye.py --statistic max_thickness
@@ -30,7 +27,6 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.cm import ScalarMappable  # noqa: E402
 from matplotlib.colors import Normalize  # noqa: E402
-from scipy import stats  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for folder in (
@@ -44,7 +40,7 @@ for folder in (
 
 from apply_ef_calibration import normalize_id  # noqa: E402
 from bullseye_segment_delta import SEGMENT_STATISTICS, WALL_SEGMENTS, draw_bullseye  # noqa: E402
-from low_ef_groups import GROUPS, holm  # noqa: E402
+from low_ef_groups import GROUPS  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import SEX_TITLES  # noqa: E402
@@ -58,7 +54,6 @@ STATISTICS = {
 PANELS = [("female", "normal"), ("female", "low"), ("male", "normal"), ("male", "low")]
 MEAN_CMAP = "Blues"
 DIFFERENCE_CMAP = "RdBu_r"
-ALPHA = 0.05
 
 
 def segment_table(ef_path: Path, segments_path: Path, statistic: str) -> pd.DataFrame:
@@ -94,36 +89,25 @@ def group_summary(table: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         One row per sex and segment 1-16 with ``n_<group>``, ``mean_<group>``, ``sd_<group>`` for both EF groups,
-        ``difference`` (mean low - mean normal, mm), ``difference_pct`` (100 * difference / mean normal), ``p_mannwhitney`` and ``p_mannwhitney_holm`` (Holm over the segments
-        of the sex).
+        ``difference`` (mean low - mean normal, mm) and ``difference_pct`` (100 * difference / mean normal).
     """
     rows = []
     for sex in SEX_TITLES:
-        block = []
         for segment in WALL_SEGMENTS:
             row = {"sex": sex, "segment": segment}
-            values = {}
             for group in GROUPS:
-                values[group] = table.loc[
+                values = table.loc[
                     (table["sex"] == sex) & (table["group"] == group) & (table["segment"] == segment), "value"
                 ].to_numpy(dtype=float)
                 row |= {
-                    f"n_{group}": len(values[group]),
-                    f"mean_{group}": values[group].mean() if len(values[group]) else np.nan,
-                    f"sd_{group}": values[group].std(ddof=1) if len(values[group]) > 1 else np.nan,
+                    f"n_{group}": len(values),
+                    f"mean_{group}": values.mean() if len(values) else np.nan,
+                    f"sd_{group}": values.std(ddof=1) if len(values) > 1 else np.nan,
                 }
             row["difference"] = row["mean_low"] - row["mean_normal"]
             row["difference_pct"] = 100 * row["difference"] / row["mean_normal"]
-            row["p_mannwhitney"] = (
-                stats.mannwhitneyu(values["low"], values["normal"]).pvalue
-                if len(values["low"]) > 1 and len(values["normal"]) > 1
-                else np.nan
-            )
-            block.append(row)
-        block = pd.DataFrame(block)
-        block["p_mannwhitney_holm"] = holm(block["p_mannwhitney"])
-        rows.append(block)
-    return pd.concat(rows, ignore_index=True)
+            rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def mean_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figure:
@@ -190,10 +174,6 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
             f"{SEX_TITLES[sex]}\n(low EF n = {int(rows['n_low'].max())}, normal n = {int(rows['n_normal'].max())})",
             label_format="{:+.1f}%",
         )
-        significant = rows["p_mannwhitney_holm"].to_numpy(dtype=float) < ALPHA
-        for text, star in zip(ax.texts, significant):
-            if star:
-                text.set_text(f"{text.get_text()}*")
     colorbar = fig.colorbar(
         ScalarMappable(norm=norm, cmap=DIFFERENCE_CMAP),
         ax=axes,
@@ -203,11 +183,7 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
         pad=0.04,
     )
     colorbar.set_label(f"(Low − normal EF) / normal EF, segment {STATISTICS[statistic]} thickness (%)")
-    fig.suptitle(
-        f"{dataset}: relative difference in wall thickness, low vs normal EF\n"
-        f"(* Mann-Whitney p < {ALPHA:g}, Holm-adjusted over the 16 segments)",
-        fontsize=13,
-    )
+    fig.suptitle(f"{dataset}: relative difference in wall thickness, low vs normal EF", fontsize=13)
     return fig
 
 
