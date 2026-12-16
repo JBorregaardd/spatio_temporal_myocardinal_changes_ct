@@ -193,7 +193,9 @@
     underestimation of the EF) are flagged as low EF, saved in
     `df/cfa/CGPS10_ef/` (`ef.csv`, `summary.csv`, `no_ef.csv` with the subjects without a valid EF and why (no ES scan,
     negative corrected EF, which is handled like a missing ES scan and not flagged, or a missing input), and `ef_cutoff.png`: histogram of the corrected EF with
-    the cutoff and the 50% threshold, the flagged subjects highlighted). The low-EF and normal-EF groups are compared with
+    the cutoff and the 50% threshold, the flagged subjects highlighted). It also writes `df/CGPS1_CGPS10_links_low_ef.csv`, the links of the
+    flagged subjects with the reason, which `uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_low_ef.csv
+    --dry-run` (then without `--dry-run`) removes like the non-diastasis links. The low-EF and normal-EF groups are compared with
     `uv run cfa/low_ef_groups.py` (after `apply_ef_calibration.py`): per measurement of the patient summary (age, BSA, EF,
     average and maximum thickness, MadWT, SLR, LV myocardium volume, mass and mass index, LV volumes, sphericity) the mean ± SD
     and median [IQR] per group, the difference with 95% CI, Cohen's d and Welch and Mann-Whitney p-values (Holm-adjusted),

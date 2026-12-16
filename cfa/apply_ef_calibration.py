@@ -15,6 +15,9 @@
 # predicted EDV and ESV and low_ef), summary.csv (distribution of each EF, number flagged overall and per sex) and ef_cutoff.png
 # (histogram of the corrected EF with the cutoff and the 50% threshold; the subjects below the cutoff are highlighted), and no_ef.csv
 # (the subjects of the patient summary without a valid EF, with the reason: no ES scan, negative EF or a missing input).
+# For the dataset CGPS10 it also writes <PROJECT_ROOT>/df/CGPS1_CGPS10_links_low_ef.csv: the links (CGPS1 and CGPS10 ids as in the
+# links table) of the flagged subjects with the reason, to remove them with
+# uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_low_ef.csv --dry-run (then without --dry-run).
 # e.g. uv run cfa/apply_ef_calibration.py
 #      uv run cfa/apply_ef_calibration.py --cutoff 32.97
 #      uv run cfa/apply_ef_calibration.py --segmentation-bias 9.13   (cutoff 50 + LoA - 9.13, about 32.97%)
@@ -51,6 +54,7 @@ TERMS = [
     *(f"edv_{feature.removesuffix('_ml')}" for feature in EDV_FEATURES),
 ]
 LINKS_FILE = Path("df", "CGPS1_CGPS10_links.csv")
+LOW_EF_LINKS_FILE = Path("df", "CGPS1_CGPS10_links_low_ef.csv")
 EF_COLOR = "#257de0"
 LOW_COLOR = "#d95f30"
 GREY = "#666666"
@@ -152,6 +156,28 @@ def apply_model(table: pd.DataFrame, coefficients: np.ndarray, cutoff: float) ->
     table[f"ef_{MODEL}"] = predict(MODEL, {MODEL: coefficients}, table)
     table["low_ef"] = table[f"ef_{MODEL}"] < cutoff
     return table
+
+
+def low_ef_links(result: pd.DataFrame, links: pd.DataFrame, cutoff: float) -> tuple[pd.DataFrame, list[str]]:
+    """The links of the subjects flagged as low EF, in the format of ``clean_links.py --exclude``.
+
+    Args:
+        result: Output of ``apply_model`` with the valid EFs.
+        links: Links table with the CGPS1 and CGPS10 ids as strings.
+        cutoff: Low-EF cutoff (%).
+
+    Returns:
+        One row per link of a flagged subject with ``CGPS1``, ``CGPS10`` (as in ``links``), ``ef_volumes_plus`` and
+        ``reason``, and the flagged patient ids that are in no link.
+    """
+    flagged = result[result["low_ef"]]
+    ef = dict(zip(flagged["patient_id"].map(normalize_id), flagged[f"ef_{MODEL}"]))
+    keys = links["CGPS10"].map(normalize_id)
+    table = links.loc[keys.isin(ef), ["CGPS1", "CGPS10"]].copy()
+    table[f"ef_{MODEL}"] = keys[keys.isin(ef)].map(ef)
+    table["reason"] = [f"low EF ({value:.2f}% < {cutoff:.2f}%)" for value in table[f"ef_{MODEL}"]]
+    unlinked = sorted(set(ef) - set(keys))
+    return table.reset_index(drop=True), unlinked
 
 
 def no_ef_table(table: pd.DataFrame, result: pd.DataFrame) -> pd.DataFrame:
@@ -437,6 +463,15 @@ if __name__ == "__main__":
     result[columns].to_csv(output_dir / "ef.csv", index=False)
     stats.to_csv(output_dir / "summary.csv", index=False)
     no_ef.to_csv(output_dir / "no_ef.csv", index=False)
+    if args.dataset == "CGPS10" and links_path.is_file():
+        all_links = pd.read_csv(links_path, dtype={"CGPS1": str, "CGPS10": str}, keep_default_na=False)
+        exclude, unlinked = low_ef_links(result, all_links, cutoff)
+        exclude_path = Path(root) / LOW_EF_LINKS_FILE
+        exclude.to_csv(exclude_path, index=False)
+        print(f"\n{len(exclude)} links of low-EF subjects written to {exclude_path}")
+        if unlinked:
+            print(f"  {len(unlinked)} low-EF subjects are in no link: {', '.join(unlinked)}")
+        print(f"  Remove them with: uv run comparative_analysis/clean_links.py --exclude {LOW_EF_LINKS_FILE} --dry-run")
     plot_cutoff(result, cutoff, loa_low, args.dataset, output_dir / "ef_cutoff.png", args.segmentation_bias)
 
     print(f"\nEF distribution and subjects below {cutoff:.2f}%:\n{stats.round(1).to_string(index=False)}")
