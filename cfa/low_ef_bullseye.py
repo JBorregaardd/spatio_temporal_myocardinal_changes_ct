@@ -183,7 +183,6 @@ def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> pl
         pad=0.04,
     )
     colorbar.set_label(f"(Low − normal EF) / normal EF, segment {STATISTICS[statistic]} thickness (%)")
-    fig.suptitle(f"{dataset}: relative difference in wall thickness, low vs normal EF", fontsize=13)
     return fig
 
 
