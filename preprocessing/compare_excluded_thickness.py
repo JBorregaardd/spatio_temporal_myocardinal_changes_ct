@@ -20,7 +20,7 @@ Inputs and outputs:
 
 The bullseye shows per AHA segment the relative difference 100 * (excluded - kept) / kept of the mean segment maximum
 thickness (%), on a symmetric diverging colour scale, with the apex (segment 17) greyed out, as in
-cfa/low_ef_bullseye.py.
+cfa/low_ef_bullseye.py; for women and men separately when the sex of every patient is known, else for all scans.
 
 Examples:
     uv run preprocessing/compare_excluded_thickness.py --dataset ImageCAS_1-200
@@ -68,6 +68,8 @@ INK_COLOR = "#3d3d3a"
 GRID_COLOR = "#e4e3dd"
 SEPTUM_COLOR = "#f1f0ec"
 BULLSEYE_MEASURE = "max_thickness"
+SEX_NAMES = {0: "male", 1: "female", 0.0: "male", 1.0: "female"}
+SEX_TITLES = {"female": "Women", "male": "Men"}
 DIFFERENCE_CMAP = "RdBu_r"
 
 
@@ -167,28 +169,59 @@ def plot_segments(comparison: pd.DataFrame, measure: str, title: str, out_path: 
     plt.close(fig)
 
 
-def plot_difference_bullseye(comparison: pd.DataFrame, measure: str, title: str, out_path: str) -> None:
-    """Bullseye of the relative difference 100 * (excluded - kept) / kept of the mean thickness per segment.
+def plot_difference_bullseye(panels: dict[str, pd.DataFrame], measure: str, title: str, out_path: str) -> None:
+    """Bullseyes of the relative difference 100 * (excluded - kept) / kept of the mean thickness per segment.
 
     Args:
-        comparison: Table from ``segment_comparison``.
+        panels: Table from ``segment_comparison`` per panel, keyed by the panel title (e.g. ``"Women"``).
         measure: Name of the thickness measure for the colour bar label, e.g. ``"Maximum"``.
         title: Figure title.
         out_path: Path of the saved figure.
     """
-    rows = comparison.set_index("segment").reindex(WALL_SEGMENTS)
-    values = (100 * (rows["mean_excluded"] - rows["mean_kept"]) / rows["mean_kept"]).to_numpy(dtype=float)
+    differences = {}
+    for panel, comparison in panels.items():
+        rows = comparison.set_index("segment").reindex(WALL_SEGMENTS)
+        differences[panel] = (rows, (100 * (rows["mean_excluded"] - rows["mean_kept"]) / rows["mean_kept"]).to_numpy(
+            dtype=float))
+    values = np.concatenate([difference for _, difference in differences.values()])
     vmax = max(float(np.nanmax(np.abs(values))), 1.0) if np.isfinite(values).any() else 1.0
     norm = Normalize(vmin=-vmax, vmax=vmax)
-    fig, ax = plt.subplots(figsize=(5.2, 6.2), subplot_kw=dict(polar=True), layout="constrained")
-    draw_bullseye(ax, values, norm, DIFFERENCE_CMAP,
-                  f"{title}\n(excluded n = {int(rows['n_excluded'].max())}, kept n = {int(rows['n_kept'].max())})",
-                  label_format="{:+.1f}%")
-    colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=DIFFERENCE_CMAP), ax=ax, orientation="horizontal",
-                            shrink=0.8, aspect=30, pad=0.04)
+    fig, axes = plt.subplots(1, len(panels), figsize=(5.2 * len(panels), 6.4), subplot_kw=dict(polar=True),
+                             layout="constrained", squeeze=False)
+    for ax, (panel, (rows, difference)) in zip(axes[0], differences.items()):
+        n_excluded = int(rows["n_excluded"].max()) if rows["n_excluded"].notna().any() else 0
+        n_kept = int(rows["n_kept"].max()) if rows["n_kept"].notna().any() else 0
+        draw_bullseye(ax, difference, norm, DIFFERENCE_CMAP, f"{panel}\n(excluded n = {n_excluded}, kept n = {n_kept})",
+                      label_format="{:+.1f}%")
+    colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=DIFFERENCE_CMAP), ax=axes[0], orientation="horizontal",
+                            shrink=0.8 if len(panels) == 1 else 0.6, aspect=30, pad=0.04)
     colorbar.set_label(f"(Excluded − kept) / kept, segment {measure.lower()} thickness (%)")
+    fig.suptitle(title, fontsize=15)
     fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
+
+
+def bullseye_panels(segments: pd.DataFrame, patients: pd.DataFrame, value: str) -> dict[str, pd.DataFrame]:
+    """Segment comparison for women and men separately when every patient's sex is known, else for all scans.
+
+    Args:
+        segments: Per-segment statistics with a boolean ``excluded`` column.
+        patients: Patient summary with ``patient_id`` and, if available, ``sex`` (0 = male, 1 = female).
+        value: Thickness column to compare.
+
+    Returns:
+        Table from ``segment_comparison`` per panel title.
+    """
+    if "sex" not in patients.columns or patients["sex"].isna().any():
+        print("[INFO] Sex is missing for some patients; the bullseye shows all scans together.")
+        return {"All scans": segment_comparison(segments, value)}
+    sex = patients[["patient_id", "sex"]].assign(sex=patients["sex"].replace(SEX_NAMES))
+    with_sex = segments.merge(sex, on="patient_id")
+    return {
+        title: segment_comparison(with_sex[with_sex["sex"] == name], value)
+        for name, title in SEX_TITLES.items()
+        if (with_sex["sex"] == name).any()
+    }
 
 
 def parse_args() -> argparse.Namespace:
@@ -255,7 +288,8 @@ def main() -> None:
         saved += [segment_path, figure_path]
         if value == BULLSEYE_MEASURE:
             bullseye_path = os.path.join(figure_dir, f"{name}_{value}_bullseye_by_quality.png")
-            plot_difference_bullseye(segment_table, measure, name, bullseye_path)
+            plot_difference_bullseye(bullseye_panels(segments, patients, value), measure,
+                                     f"{args.dataset}{', k only' if args.k_only else ''}", bullseye_path)
             saved.append(bullseye_path)
 
     patient_table = patient_comparison(patients)
