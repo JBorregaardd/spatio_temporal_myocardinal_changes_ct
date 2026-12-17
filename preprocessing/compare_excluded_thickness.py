@@ -15,7 +15,12 @@ Inputs and outputs:
     <PROJECT_ROOT>/df/preprocessing/<dataset>_ct_quality_exclusion.csv      (from analyse_ct_quality.py)
     <PROJECT_ROOT>/df/preprocessing/<dataset>_<mm>mm_thickness_per_segment_by_quality.csv
     <PROJECT_ROOT>/df/preprocessing/<dataset>_<mm>mm_patient_summary_by_quality.csv
-    <PROJECT_ROOT>/reports/figures/preprocessing/<dataset>_<mm>mm_thickness_by_quality.png
+    <PROJECT_ROOT>/reports/figures/preprocessing/<dataset>_<mm>mm_<measure>_by_quality.png
+    <PROJECT_ROOT>/reports/figures/preprocessing/<dataset>_<mm>mm_max_thickness_bullseye_by_quality.png
+
+The bullseye shows per AHA segment the relative difference 100 * (excluded - kept) / kept of the mean segment maximum
+thickness (%), on a symmetric diverging colour scale, with the apex (segment 17) greyed out, as in
+cfa/low_ef_bullseye.py.
 
 Examples:
     uv run preprocessing/compare_excluded_thickness.py --dataset ImageCAS_1-200
@@ -34,11 +39,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.cm import ScalarMappable  # noqa: E402
+from matplotlib.colors import Normalize  # noqa: E402
 from scipy.stats import mannwhitneyu  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures", "bullseye"))
 
+from bullseye_segment_delta import WALL_SEGMENTS, draw_bullseye  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
 
 SEPTAL_SEGMENTS = [2, 3, 8, 9, 14]
@@ -58,6 +67,8 @@ GROUP_COLORS = {"All": "#7a7974", "Kept": "#2a78d6", "Excluded": "#eb6834"}
 INK_COLOR = "#3d3d3a"
 GRID_COLOR = "#e4e3dd"
 SEPTUM_COLOR = "#f1f0ec"
+BULLSEYE_MEASURE = "max_thickness"
+DIFFERENCE_CMAP = "RdBu_r"
 
 
 def compare_groups(table: pd.DataFrame, value: str) -> dict[str, float]:
@@ -156,6 +167,30 @@ def plot_segments(comparison: pd.DataFrame, measure: str, title: str, out_path: 
     plt.close(fig)
 
 
+def plot_difference_bullseye(comparison: pd.DataFrame, measure: str, title: str, out_path: str) -> None:
+    """Bullseye of the relative difference 100 * (excluded - kept) / kept of the mean thickness per segment.
+
+    Args:
+        comparison: Table from ``segment_comparison``.
+        measure: Name of the thickness measure for the colour bar label, e.g. ``"Maximum"``.
+        title: Figure title.
+        out_path: Path of the saved figure.
+    """
+    rows = comparison.set_index("segment").reindex(WALL_SEGMENTS)
+    values = (100 * (rows["mean_excluded"] - rows["mean_kept"]) / rows["mean_kept"]).to_numpy(dtype=float)
+    vmax = max(float(np.nanmax(np.abs(values))), 1.0) if np.isfinite(values).any() else 1.0
+    norm = Normalize(vmin=-vmax, vmax=vmax)
+    fig, ax = plt.subplots(figsize=(5.2, 6.2), subplot_kw=dict(polar=True), layout="constrained")
+    draw_bullseye(ax, values, norm, DIFFERENCE_CMAP,
+                  f"{title}\n(excluded n = {int(rows['n_excluded'].max())}, kept n = {int(rows['n_kept'].max())})",
+                  label_format="{:+.1f}%")
+    colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=DIFFERENCE_CMAP), ax=ax, orientation="horizontal",
+                            shrink=0.8, aspect=30, pad=0.04)
+    colorbar.set_label(f"(Excluded − kept) / kept, segment {measure.lower()} thickness (%)")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(description="Compare thickness and LV metrics of all, kept and excluded scans.")
@@ -218,6 +253,10 @@ def main() -> None:
         plot_segments(segment_table, measure,
                       f"{measure} wall thickness per segment, {name}: all vs kept vs excluded scans", figure_path)
         saved += [segment_path, figure_path]
+        if value == BULLSEYE_MEASURE:
+            bullseye_path = os.path.join(figure_dir, f"{name}_{value}_bullseye_by_quality.png")
+            plot_difference_bullseye(segment_table, measure, name, bullseye_path)
+            saved.append(bullseye_path)
 
     patient_table = patient_comparison(patients)
     print("\nPatient-level metrics:")
