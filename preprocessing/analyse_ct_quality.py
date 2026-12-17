@@ -4,11 +4,12 @@ Analyse the output of ct_quality_checks.py and decide which scans to exclude.
 A scan is excluded only if it has both limited RV contrast (k >= K_THRESHOLD) and low image quality
 (CNR < CNR_THRESHOLD).
 The script prints how many scans each criterion excludes and saves histograms of k and CNR and a k-vs-CNR scatter
-plot with the thresholds, and a table with the exclusion flags.
+plot with the thresholds, the scatter plot alone as a separate figure, and a table with the exclusion flags.
 
 Inputs and outputs:
     <PROJECT_ROOT>/df/preprocessing/<dataset>_ct_quality_exclusion.csv
     <PROJECT_ROOT>/reports/figures/preprocessing/<dataset>_ct_quality.png
+    <PROJECT_ROOT>/reports/figures/preprocessing/<dataset>_ct_quality_exclusion.png
 
 Examples:
     uv run preprocessing/analyse_ct_quality.py --dataset ImageCAS_1-200 --k-threshold 5 --cnr-threshold 6
@@ -102,6 +103,46 @@ def style_axis(ax: plt.Axes) -> None:
     ax.tick_params(colors=INK_COLOR)
 
 
+def draw_exclusion_scatter(ax: plt.Axes, flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float) -> None:
+    """Scatter plot of k against CNR per scan, coloured by the exclusion decision, with the thresholds marked.
+
+    Args:
+        ax: Axis to draw on.
+        flagged: Table from ``add_exclusion_flags``.
+        k_threshold: k threshold used for exclusion.
+        cnr_threshold: CNR threshold used for exclusion.
+    """
+    for excluded, color, label in ((False, KEPT_COLOR, "Kept"), (True, EXCLUDED_COLOR, "Excluded")):
+        group = flagged[flagged["excluded"] == excluded]
+        ax.scatter(group["k"], group["cnr"], s=40, color=color, edgecolor="white", linewidth=1,
+                   label=f"{label} (n = {len(group)})")
+    ax.axvline(k_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
+    ax.axhline(cnr_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
+    ax.set(xlabel="k", ylabel="CNR", title="Exclusion per scan")
+    ax.legend(frameon=False, loc="upper right")
+    style_axis(ax)
+
+
+def plot_exclusion(
+    flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, dataset: str, out_path: str
+) -> None:
+    """Save the k-vs-CNR exclusion scatter plot on its own.
+
+    Args:
+        flagged: Table from ``add_exclusion_flags``.
+        k_threshold: k threshold used for exclusion.
+        cnr_threshold: CNR threshold used for exclusion.
+        dataset: Dataset name shown in the title.
+        out_path: Path of the saved figure.
+    """
+    fig, ax = plt.subplots(figsize=(6, 4.8))
+    draw_exclusion_scatter(ax, flagged, k_threshold, cnr_threshold)
+    ax.set_title(f"Exclusion per scan for {dataset}")
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=200)
+    plt.close(fig)
+
+
 def plot_quality(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, out_path: str) -> None:
     """Histograms of k and CNR and a k-vs-CNR scatter plot, with the thresholds marked.
 
@@ -131,16 +172,9 @@ def plot_quality(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, 
     ax_cnr.set(xlabel="Contrast-to-noise ratio (aorta core vs myocardium)", ylabel="Number of scans",
                title="Image quality")
 
-    for excluded, color, label in ((False, KEPT_COLOR, "Kept"), (True, EXCLUDED_COLOR, "Excluded")):
-        group = flagged[flagged["excluded"] == excluded]
-        ax_scatter.scatter(group["k"], group["cnr"], s=40, color=color, edgecolor="white", linewidth=1,
-                           label=f"{label} (n = {len(group)})")
-    ax_scatter.axvline(k_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
-    ax_scatter.axhline(cnr_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
-    ax_scatter.set(xlabel="k", ylabel="CNR", title="Exclusion per scan")
-    ax_scatter.legend(frameon=False, loc="upper right")
+    draw_exclusion_scatter(ax_scatter, flagged, k_threshold, cnr_threshold)
 
-    for ax in (ax_k, ax_cnr, ax_scatter):
+    for ax in (ax_k, ax_cnr):
         style_axis(ax)
     fig.tight_layout()
     fig.savefig(out_path, dpi=200)
@@ -197,7 +231,9 @@ def main() -> None:
     flagged.to_csv(table_path, index=False)
     figure_path = os.path.join(figure_dir, f"{args.dataset}_ct_quality{suffix}.png")
     plot_quality(flagged, args.k_threshold, args.cnr_threshold, figure_path)
-    print(f"\nExclusion table: {table_path}\nFigure: {figure_path}")
+    exclusion_figure_path = os.path.join(figure_dir, f"{args.dataset}_ct_quality_exclusion{suffix}.png")
+    plot_exclusion(flagged, args.k_threshold, args.cnr_threshold, args.dataset, exclusion_figure_path)
+    print(f"\nExclusion table: {table_path}\nFigures: {figure_path}, {exclusion_figure_path}")
 
 
 if __name__ == "__main__":
