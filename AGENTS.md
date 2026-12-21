@@ -87,7 +87,12 @@
     `df/CGPS1_CGPS10_links_before_clean_<date_time>.csv`, deletes the output folders of removed links and folders in no
     link from `output/<dataset>_<mm>mm/`, prints every deleted folder and written file, and compares the number of
     patient folders of the two datasets; if they differ it lists the cause (ids linked more than once, folders in no
-    kept link, kept links without a finished folder).
+    kept link, kept links without a finished folder). Scans of low CT quality (`preprocessing/ct_quality_checks.py` and
+    `preprocessing/analyse_ct_quality.py --dataset <CGPS1|CGPS10>`, optionally `--k-only`) are removed by link: after
+    both datasets are analysed, `uv run preprocessing/ct_quality_links.py` (same `--k-only`) writes the links with an
+    excluded scan at either examination, with the reason, to `df/CGPS1_CGPS10_links_ct_quality.csv`, which
+    `uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_ct_quality.csv --dry-run` (then without
+    `--dry-run`) removes like the non-diastasis links.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plots (one for women, one for men) are made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
