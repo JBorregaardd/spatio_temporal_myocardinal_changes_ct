@@ -7,7 +7,7 @@
 # matched on patient_id) and, for the subjects not in it, from CGPS10_rr_percent in df/CGPS1_CGPS10_links.csv (compare.py); the
 # coefficients from df/cfa/ef_calibration_own/coefficients.csv.
 # The cutoff is the EF threshold (50%) minus --segmentation-bias, the TotalSegmentator underestimation of the EF against manual
-# segmentation (e.g. 9.13, cutoff 40.87%; default 0, cutoff 50%), unless --cutoff is given.
+# segmentation (default 9.13, cutoff 40.87%; --segmentation-bias 0 gives 50%), unless --cutoff is given.
 # A negative corrected EF (ES volume larger than the predicted EDV) is not a valid EF: such subjects are not flagged but handled like the
 # subjects without an ES scan, i.e. left out of ef.csv, the summary, the plot and the group analyses.
 # Saves in <PROJECT_ROOT>/df/cfa/<dataset>_ef/: ef.csv (one row per subject with the inputs, the proxy, paper and volumes_plus EF, the
@@ -19,7 +19,7 @@
 # uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_low_ef.csv --dry-run (then without --dry-run).
 # e.g. uv run cfa/apply_ef_calibration.py
 #      uv run cfa/apply_ef_calibration.py --cutoff 40.87
-#      uv run cfa/apply_ef_calibration.py --segmentation-bias 9.13   (cutoff 50 - 9.13 = 40.87%)
+#      uv run cfa/apply_ef_calibration.py --segmentation-bias 0   (cutoff 50%)
 #################################################################################################################################################
 
 import argparse
@@ -366,9 +366,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--segmentation-bias",
         type=float,
-        default=0.0,
-        help="EF points by which TotalSegmentator underestimates the EF against manual segmentation (e.g. 9.13); "
-        "subtracted from the 50%% threshold to give the default cutoff (default: 0).",
+        default=9.13,
+        help="EF points by which TotalSegmentator underestimates the EF against manual segmentation; "
+        "subtracted from the 50%% threshold to give the default cutoff (default: 9.13).",
     )
     args = parser.parse_args()
 
