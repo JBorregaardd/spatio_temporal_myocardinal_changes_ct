@@ -1,4 +1,5 @@
-"""Tests for the end-systolic lookup of main_statistics_df.py and the whole-LV table of main_all_df.py."""
+"""Tests for the end-systolic lookup and incremental update of main_statistics_df.py and the table of main_all_df.py."""
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +12,16 @@ sys.path.insert(0, str(REPO_ROOT / "measurements"))
 sys.path.insert(0, str(REPO_ROOT / "LVM_thickness"))
 
 from main_all_df import ROW_LABELS, all_table  # noqa: E402
-from main_statistics_df import es_segmentation_path  # noqa: E402
+from main_statistics_df import (  # noqa: E402
+    FINISHED_MARKER,
+    PATIENT_CSV,
+    PATIENT_FIELDS,
+    SEGMENT_CSV,
+    SEGMENT_FIELDS,
+    es_segmentation_path,
+    load_previous_tables,
+    patients_to_measure,
+)
 from pipeline import DataSource  # noqa: E402
 
 PATTERN = "CGPS_{id}_*/heart.nii.gz"
@@ -56,3 +66,43 @@ def test_all_table_gives_partial_rows_their_own_n() -> None:
     assert column["LV ejection fraction (%)"] == "55.00 ± 7.07 (n=2)"
     assert column["LV end-systolic volume (mL)"] == ""
     assert column["Mass (g)"] == "2.00 ± 1.00"
+
+
+def write_tables(folder: Path, patient_ids: list[str], esv: list[float]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    patients = pd.DataFrame({field: [1.0] * len(patient_ids) for field in PATIENT_FIELDS})
+    patients["patient_id"] = patient_ids
+    patients["lv_esv_ml"] = esv
+    segments = pd.DataFrame({field: [1.0] * len(patient_ids) for field in SEGMENT_FIELDS})
+    segments["patient_id"] = patient_ids
+    patients.to_csv(folder / PATIENT_CSV, index=False)
+    segments.to_csv(folder / SEGMENT_CSV, index=False)
+
+
+def test_load_previous_tables_keeps_ids_and_drops_derived(tmp_path: Path) -> None:
+    assert load_previous_tables(str(tmp_path)) is None
+    write_tables(tmp_path, ["0001", "0002"], [10.0, np.nan])
+    segments, patients, _ = load_previous_tables(str(tmp_path))
+    assert list(patients["patient_id"]) == ["0001", "0002"]
+    assert "bsa_m2" not in patients.columns and "SLVDVI" not in segments.columns
+
+
+def test_load_previous_tables_with_old_columns_is_none(tmp_path: Path) -> None:
+    write_tables(tmp_path, ["0001"], [10.0])
+    pd.read_csv(tmp_path / PATIENT_CSV).drop(columns=["lv_esv_ml"]).to_csv(tmp_path / PATIENT_CSV, index=False)
+    assert load_previous_tables(str(tmp_path)) is None
+
+
+def test_patients_to_measure_new_rerun_and_es_added(tmp_path: Path) -> None:
+    ids = ["0001", "0002", "0003", "0004"]
+    dirs = []
+    for pid in ids:
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / FINISHED_MARKER).write_text("{}")
+        os.utime(tmp_path / pid / FINISHED_MARKER, (100, 100))
+        dirs.append(str(tmp_path / pid))
+    os.utime(tmp_path / "0002" / FINISHED_MARKER, (300, 300))
+    write_tables(tmp_path / "statistics", ["0001", "0002", "0003"], [10.0, 10.0, np.nan])
+    segments, patients, _ = load_previous_tables(str(tmp_path / "statistics"))
+    reasons = patients_to_measure(ids, dirs, [None, None, "es.nii.gz", None], patients, segments, 200.0)
+    assert reasons == {"0002": "pipeline rerun", "0003": "ES segmentation added", "0004": "new"}

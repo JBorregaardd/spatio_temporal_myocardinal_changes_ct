@@ -80,7 +80,10 @@
     `not_done`, `missing_input`). `--dataset CGPS1` or `CGPS10` runs one of them; any other `--dataset <name>` runs
     every id with one image and one segmentation in `IMAGE_FOLDER`/`SEGMENTATION_FOLDER` (e.g. ImageCAS) into
     `output/<name>_<mm>mm/`. `done.json` records the image and segmentation, so an output made from another series is
-    rerun, and `main_statistics_df.py` measures the recorded segmentation. After the run,
+    rerun, and `main_statistics_df.py` measures the recorded segmentation. `uv run measurements/main_statistics_df.py
+    --dataset <name>` updates the existing statistics tables: it measures only the finished patients missing from them,
+    those whose `done.json` is newer than the tables and those without an ESV whose ES segmentation now exists, keeps
+    the rest and drops patients no longer finished; `--overwrite` measures every patient again. After the run,
     `uv run comparative_analysis/clean_links.py --dry-run` (then without `--dry-run`) keeps only the links whose CGPS1
     and CGPS10 scans are both done (status checked again in the run folders), saves the removed links with the reason
     in `df/CGPS1_CGPS10_links_removed.csv` and the table before cleaning in

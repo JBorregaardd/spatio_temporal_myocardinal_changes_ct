@@ -6,7 +6,11 @@
 # For CGPS10, set ES_SEGMENTATION_FOLDER to get the end-systolic LV volume and the ejection fraction; patients without an ES segmentation
 # (and CGPS1, which has no ES scans) get NaN. The "ED" scans are mid-diastolic (~75% R-R), so ejection_fraction_mid_diastolic is the raw
 # LVEF(75_35) and ejection_fraction is converted to end-diastole with LVEF = 0.782 * LVEF(75_35) + 20.76.
+# By default the existing tables are updated: patients already in both CSVs are kept and only the missing ones are measured, plus those
+# whose done.json is newer than the tables (pipeline rerun) and those without an ESV for whom an ES segmentation now exists. Patients
+# whose folder is no longer finished are dropped, and the demographics, LVDVI and SLVDVI are taken again for all. --overwrite measures all.
 # e.g. uv run measurements/main_statistics_df.py --dataset CGPS10 --aorta-exclusion-mm 0
+#      uv run measurements/main_statistics_df.py --dataset CGPS10 --overwrite
 #################################################################################################################################################
 
 # Demographics data is only available for the CGPS dataset, so when --dataset ImageCAS_1-200 is used, the demographics columns will be empty.
@@ -75,6 +79,75 @@ PATIENT_FIELDS = [
     "ejection_fraction_mid_diastolic",
     "ejection_fraction",
 ]
+
+DERIVED_PATIENT_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2", "LVDVI"]
+DERIVED_SEGMENT_FIELDS = ["BSA", "SLVDVI"]
+SEGMENT_CSV = "statistics_thickness_per_segment.csv"
+PATIENT_CSV = "statistics_patient_summary.csv"
+
+
+def load_previous_tables(statistics_folder: str) -> tuple[pd.DataFrame, pd.DataFrame, float] | None:
+    """The per-segment and per-patient tables of an earlier run, without the derived columns.
+
+    Args:
+        statistics_folder: The run's ``statistics`` folder.
+
+    Returns:
+        Tuple of (segment table, patient table, modification time of the older of the two files), or ``None`` if either
+        file is missing or cannot be read.
+    """
+    segment_csv = os.path.join(statistics_folder, SEGMENT_CSV)
+    patient_csv = os.path.join(statistics_folder, PATIENT_CSV)
+    if not (os.path.isfile(segment_csv) and os.path.isfile(patient_csv)):
+        return None
+    try:
+        segments = pd.read_csv(segment_csv, dtype={"patient_id": str})
+        patients = pd.read_csv(patient_csv, dtype={"patient_id": str})
+    except (OSError, ValueError, pd.errors.ParserError) as error:
+        print(f"Could not read the existing tables, measuring all patients: {error}")
+        return None
+    if any(field not in patients.columns for field in PATIENT_FIELDS) or any(
+        field not in segments.columns for field in SEGMENT_FIELDS
+    ):
+        print("Existing tables lack columns of this version, measuring all patients.")
+        return None
+    segments = segments.drop(columns=DERIVED_SEGMENT_FIELDS)
+    patients = patients.drop(columns=DERIVED_PATIENT_FIELDS)
+    return segments, patients, min(os.path.getmtime(segment_csv), os.path.getmtime(patient_csv))
+
+
+def patients_to_measure(
+    patient_ids: list[str],
+    patient_dirs: list[str],
+    es_paths: list[str | None],
+    previous_patients: pd.DataFrame,
+    previous_segments: pd.DataFrame,
+    tables_mtime: float,
+) -> dict[str, str]:
+    """The finished patients that have to be measured (again), with the reason.
+
+    Args:
+        patient_ids: Finished patients of the run folder.
+        patient_dirs: Their folders, in the same order.
+        es_paths: Their end-systolic segmentations (``None`` if missing), in the same order.
+        previous_patients: Patient table of the earlier run.
+        previous_segments: Segment table of the earlier run.
+        tables_mtime: Modification time of the earlier tables.
+
+    Returns:
+        Patient id to reason (``new``, ``pipeline rerun`` or ``ES segmentation added``).
+    """
+    in_both = set(previous_patients["patient_id"]) & set(previous_segments["patient_id"])
+    missing_esv = set(previous_patients.loc[previous_patients["lv_esv_ml"].isna(), "patient_id"])
+    reasons = {}
+    for patient_id, patient_dir, es_path in zip(patient_ids, patient_dirs, es_paths):
+        if patient_id not in in_both:
+            reasons[patient_id] = "new"
+        elif os.path.getmtime(os.path.join(patient_dir, FINISHED_MARKER)) > tables_mtime:
+            reasons[patient_id] = "pipeline rerun"
+        elif es_path is not None and patient_id in missing_esv:
+            reasons[patient_id] = "ES segmentation added"
+    return reasons
 
 
 def load_demographics(dataset: str) -> pd.DataFrame:
@@ -238,6 +311,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--workers", type=int, default=WORKERS, help=f"Patients analysed in parallel (default: {WORKERS})."
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Measure every patient again instead of only those missing from (or outdated in) the existing tables.",
+    )
     args = parser.parse_args()
 
     run_folder = run_output_dir(root, args.dataset, args.aorta_exclusion_mm, args.output_dir)
@@ -252,22 +330,60 @@ if __name__ == "__main__":
         raise SystemExit(f"No finished patients ({FINISHED_MARKER}) found in {run_folder}.")
 
     patient_dirs = [os.path.join(run_folder, pid) for pid in patient_ids]
-    segmentation_paths = [
-        recorded_segmentation_path(patient_dir) or data.segmentation_path(pid)
-        for pid, patient_dir in zip(patient_ids, patient_dirs)
-    ]
     es_paths = [es_segmentation_path(data, pid) for pid in patient_ids]
-    with ProcessPoolExecutor(max_workers=args.workers) as executor:
-        results = [
-            result
-            for result in executor.map(measure_patient, patient_ids, patient_dirs, segmentation_paths, es_paths)
-            if result is not None
+    statistics_folder = os.path.join(run_folder, STATISTICS_FOLDER)
+
+    previous = None if args.overwrite else load_previous_tables(statistics_folder)
+    if previous is None:
+        reasons = {pid: "new" for pid in patient_ids}
+        kept_segments, kept_patients = pd.DataFrame(), pd.DataFrame()
+    else:
+        previous_segments, previous_patients, tables_mtime = previous
+        reasons = patients_to_measure(
+            patient_ids, patient_dirs, es_paths, previous_patients, previous_segments, tables_mtime
+        )
+        keep = set(patient_ids) - set(reasons)
+        dropped = sorted(set(previous_patients["patient_id"]) - set(patient_ids))
+        kept_patients = previous_patients[previous_patients["patient_id"].isin(keep)]
+        kept_segments = previous_segments[previous_segments["patient_id"].isin(keep)]
+        print(f"Kept {len(kept_patients)} patient(s) from the existing tables; measuring {len(reasons)}:")
+        for reason in ("new", "pipeline rerun", "ES segmentation added"):
+            ids = [pid for pid, why in reasons.items() if why == reason]
+            if ids:
+                print(f"  {reason}: {len(ids)} ({', '.join(ids[:10])}{', ...' if len(ids) > 10 else ''})")
+        if dropped:
+            print(f"Dropped {len(dropped)} patient(s) no longer finished in the run folder: {', '.join(dropped)}")
+
+    selected = [i for i, pid in enumerate(patient_ids) if pid in reasons]
+    results = []
+    if selected:
+        segmentation_paths = [
+            recorded_segmentation_path(patient_dirs[i]) or data.segmentation_path(patient_ids[i]) for i in selected
         ]
-    if not results:
+        with ProcessPoolExecutor(max_workers=args.workers) as executor:
+            results = [
+                result
+                for result in executor.map(
+                    measure_patient,
+                    [patient_ids[i] for i in selected],
+                    [patient_dirs[i] for i in selected],
+                    segmentation_paths,
+                    [es_paths[i] for i in selected],
+                )
+                if result is not None
+            ]
+    if not results and kept_patients.empty:
         raise SystemExit("No patients could be measured.")
 
-    segments = pd.DataFrame([row for segment_rows, _ in results for row in segment_rows])
-    patients = pd.DataFrame([patient_row for _, patient_row in results])
+    segments = pd.concat(
+        [kept_segments, pd.DataFrame([row for segment_rows, _ in results for row in segment_rows])], ignore_index=True
+    )
+    patients = pd.concat([kept_patients, pd.DataFrame([patient_row for _, patient_row in results])], ignore_index=True)
+    order = {pid: i for i, pid in enumerate(patient_ids)}
+    patients = patients.sort_values("patient_id", key=lambda ids: ids.map(order)).reset_index(drop=True)
+    segments = segments.sort_values(
+        ["patient_id", "segment"], key=lambda col: col.map(order) if col.name == "patient_id" else col
+    ).reset_index(drop=True)
 
     if args.dataset in DATASETS_WITHOUT_DEMOGRAPHICS:
         demographics = pd.DataFrame(columns=["patient_id", "sex", "age", "height_cm", "weight_kg", "bsa_m2"])
@@ -279,10 +395,9 @@ if __name__ == "__main__":
     segments = segments.merge(patients[["patient_id", "bsa_m2"]].rename(columns={"bsa_m2": "BSA"}), on="patient_id")
     segments["SLVDVI"] = segments["volume_ml"] / segments["BSA"].astype(float)
 
-    statistics_folder = os.path.join(run_folder, STATISTICS_FOLDER)
     os.makedirs(statistics_folder, exist_ok=True)
-    segment_csv = os.path.join(statistics_folder, "statistics_thickness_per_segment.csv")
-    patient_csv = os.path.join(statistics_folder, "statistics_patient_summary.csv")
+    segment_csv = os.path.join(statistics_folder, SEGMENT_CSV)
+    patient_csv = os.path.join(statistics_folder, PATIENT_CSV)
     segments[SEGMENT_FIELDS].to_csv(segment_csv, index=False)
     patients[PATIENT_FIELDS].to_csv(patient_csv, index=False)
     print(f"Ejection fraction for {patients['ejection_fraction'].notna().sum()} of {len(patients)} patient(s)")
