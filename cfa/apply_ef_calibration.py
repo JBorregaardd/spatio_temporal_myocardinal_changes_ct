@@ -6,9 +6,8 @@
 # (lv_blood_pool_volume_ml, lv_esv_ml, lvm_volume_ml), the % R-R of the ED (best phase) scan from df/cfa/scan_phases.csv (group ED,
 # matched on patient_id) and, for the subjects not in it, from CGPS10_rr_percent in df/CGPS1_CGPS10_links.csv (compare.py); the
 # coefficients from df/cfa/ef_calibration_own/coefficients.csv.
-# The cutoff is by default the EF threshold (50%) plus the lower limit of agreement of volumes_plus in CFA-2 (performance.csv, about
-# 50 - 7.9 = 42.1%): a subject below it has a true EF below the threshold with about 97.5% probability (one-sided). With
-# --segmentation-bias the TotalSegmentator underestimation of the EF against manual segmentation is subtracted as well.
+# The cutoff is the EF threshold (50%) minus --segmentation-bias, the TotalSegmentator underestimation of the EF against manual
+# segmentation (e.g. 9.13, cutoff 40.87%; default 0, cutoff 50%), unless --cutoff is given.
 # A negative corrected EF (ES volume larger than the predicted EDV) is not a valid EF: such subjects are not flagged but handled like the
 # subjects without an ES scan, i.e. left out of ef.csv, the summary, the plot and the group analyses.
 # Saves in <PROJECT_ROOT>/df/cfa/<dataset>_ef/: ef.csv (one row per subject with the inputs, the proxy, paper and volumes_plus EF, the
@@ -19,8 +18,8 @@
 # links table) of the flagged subjects with the reason, to remove them with
 # uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_low_ef.csv --dry-run (then without --dry-run).
 # e.g. uv run cfa/apply_ef_calibration.py
-#      uv run cfa/apply_ef_calibration.py --cutoff 32.97
-#      uv run cfa/apply_ef_calibration.py --segmentation-bias 9.13   (cutoff 50 + LoA - 9.13, about 32.97%)
+#      uv run cfa/apply_ef_calibration.py --cutoff 40.87
+#      uv run cfa/apply_ef_calibration.py --segmentation-bias 9.13   (cutoff 50 - 9.13 = 40.87%)
 #################################################################################################################################################
 
 import argparse
@@ -244,29 +243,25 @@ def summarize(table: pd.DataFrame, cutoff: float) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def plot_cutoff(
-    table: pd.DataFrame, cutoff: float, loa_low: float, dataset: str, path: Path, segmentation_bias: float = 0.0
-) -> None:
-    """Histogram of the corrected EF with the cutoff used, the CFA-2 corrected threshold and the usual 50% threshold.
+def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, segmentation_bias: float = 0.0) -> None:
+    """Histogram of the corrected EF with the cutoff used and the usual 50% threshold.
 
     The bins are aligned on the cutoff, so every bar is either fully below it (flagged) or above it. When the cutoff is
-    the CFA-2 corrected threshold (the default), the two are drawn as one line.
+    the 50% threshold, the two are drawn as one line.
 
     Args:
         table: Output of ``apply_model``.
         cutoff: Low-EF cutoff (%) used to flag the subjects.
-        loa_low: Lower limit of agreement of the model in CFA-2 (EF points, negative).
         dataset: Dataset name for the title.
         path: Output PNG.
-        segmentation_bias: TotalSegmentator bias (EF points) subtracted from the CFA-2 corrected threshold to give the
-            cutoff; 0 when the cutoff was not made that way.
+        segmentation_bias: TotalSegmentator bias (EF points) subtracted from the 50% threshold to give the cutoff; 0 when
+            the cutoff was not made that way.
     """
     values = table[f"ef_{MODEL}"].to_numpy(dtype=float)
-    corrected = EF_THRESHOLD + loa_low
-    same = abs(cutoff - corrected) < 0.005
+    same = abs(cutoff - EF_THRESHOLD) < 0.005
     low = cutoff - np.ceil((cutoff - np.nanpercentile(values, 0.2)) / BIN_WIDTH) * BIN_WIDTH
     high = cutoff + np.ceil((np.nanpercentile(values, 99.8) - cutoff) / BIN_WIDTH) * BIN_WIDTH
-    low = min(low, cutoff - 3 * BIN_WIDTH, corrected - 3 * BIN_WIDTH)
+    low = min(low, cutoff - 3 * BIN_WIDTH)
     high = max(high, EF_THRESHOLD + 3 * BIN_WIDTH)
     bins = np.arange(low, high + BIN_WIDTH / 2, BIN_WIDTH)
     counts = np.histogram(np.clip(values, low, high - 1e-9), bins)[0]
@@ -285,24 +280,22 @@ def plot_cutoff(
         linewidth=0.6,
     )
     ymax = 1.3 * max(counts.max(), 1)
-    loa_text = f"{loa_low:+.2f}".replace("-", "−")
     lines = [
-        (EF_THRESHOLD, GREY, "--", 0.97, "Usual threshold for a low EF"),
         (
-            corrected,
-            LOW_COLOR if same else TEXT_COLOR,
-            "-" if same else "-.",
-            0.89,
-            f"{EF_THRESHOLD:g}% + CFA-2 limit of agreement ({loa_text}%)" + (", cutoff used" if same else ""),
-        ),
+            EF_THRESHOLD,
+            LOW_COLOR if same else GREY,
+            "-" if same else "--",
+            0.97,
+            "Usual threshold for a low EF" + (", cutoff used" if same else ""),
+        )
     ]
     if not same:
         reason = (
-            f"TotalSegmentator bias (−{segmentation_bias:.2f}%), cutoff used"
-            if segmentation_bias and abs(cutoff - (corrected - segmentation_bias)) < 0.005
+            f"{EF_THRESHOLD:g}% − TotalSegmentator bias ({segmentation_bias:.2f}%), cutoff used"
+            if segmentation_bias and abs(cutoff - (EF_THRESHOLD - segmentation_bias)) < 0.005
             else "Cutoff used"
         )
-        lines.append((cutoff, LOW_COLOR, "-", 0.81, reason))
+        lines.append((cutoff, LOW_COLOR, "-", 0.89, reason))
     for x, color, style, height, _ in lines:
         ax.axvline(x, color=color, linewidth=1.4 if color == LOW_COLOR else 1.1, linestyle=style)
         ax.text(x, height * ymax, f" {x:.2f}%" if x != EF_THRESHOLD else f" {x:g}%", color=TEXT_COLOR, fontsize=8)
@@ -368,14 +361,14 @@ if __name__ == "__main__":
         "--cutoff",
         type=float,
         default=None,
-        help=f"Low-EF cutoff (%%) (default: {EF_THRESHOLD:g} + the lower limit of agreement of {MODEL} in CFA-2).",
+        help=f"Low-EF cutoff (%%) (default: {EF_THRESHOLD:g} - --segmentation-bias).",
     )
     parser.add_argument(
         "--segmentation-bias",
         type=float,
         default=0.0,
         help="EF points by which TotalSegmentator underestimates the EF against manual segmentation (e.g. 9.13); "
-        "subtracted from the default cutoff (default: 0).",
+        "subtracted from the 50%% threshold to give the default cutoff (default: 0).",
     )
     args = parser.parse_args()
 
@@ -390,7 +383,6 @@ if __name__ == "__main__":
     links_path = Path(args.links) if args.links else Path(root) / LINKS_FILE
     for path, script in (
         (calibration_dir / "coefficients.csv", "cfa/ef_calibration.py"),
-        (calibration_dir / "performance.csv", "cfa/ef_calibration.py"),
         (summary_path, "measurements/main_statistics_df.py"),
     ):
         if not path.is_file():
@@ -405,14 +397,11 @@ if __name__ == "__main__":
         coefficients = load_coefficients(calibration_dir / "coefficients.csv")
     except ValueError as error:
         raise SystemExit(str(error))
-    performance = pd.read_csv(calibration_dir / "performance.csv").set_index("model")
-    loa_low = float(performance.loc[MODEL, "loa_low"])
+    cutoff = EF_THRESHOLD - args.segmentation_bias if args.cutoff is None else args.cutoff
     print(
-        f"CFA-2 corrected threshold {EF_THRESHOLD + loa_low:.2f}% = {EF_THRESHOLD:g} + lower limit of agreement "
-        f"{loa_low:.2f} of {MODEL}"
+        f"Cutoff {cutoff:.2f}%"
+        + (f" = {EF_THRESHOLD:g} - segmentation bias {args.segmentation_bias:.2f}" if args.cutoff is None else "")
     )
-    cutoff = EF_THRESHOLD + loa_low - args.segmentation_bias if args.cutoff is None else args.cutoff
-    print(f"Cutoff {cutoff:.2f}%")
     print("Coefficients: " + ", ".join(f"{term} {value:.3f}" for term, value in zip(TERMS, coefficients)))
 
     summary = pd.read_csv(summary_path, dtype={"patient_id": str})
@@ -472,7 +461,7 @@ if __name__ == "__main__":
         if unlinked:
             print(f"  {len(unlinked)} low-EF subjects are in no link: {', '.join(unlinked)}")
         print(f"  Remove them with: uv run comparative_analysis/clean_links.py --exclude {LOW_EF_LINKS_FILE} --dry-run")
-    plot_cutoff(result, cutoff, loa_low, args.dataset, output_dir / "ef_cutoff.png", args.segmentation_bias)
+    plot_cutoff(result, cutoff, args.dataset, output_dir / "ef_cutoff.png", args.segmentation_bias)
 
     print(f"\nEF distribution and subjects below {cutoff:.2f}%:\n{stats.round(1).to_string(index=False)}")
     flagged = result[result["low_ef"]].sort_values(f"ef_{MODEL}")
