@@ -240,7 +240,7 @@ def plot_agreement(predictions: pd.DataFrame, path: Path, seed: int = 0) -> pd.D
         ax.text(
             0.97,
             0.04,
-            f"bias {row['bias']:+.1f}, SD {row['sd']:.1f}\nLoA {row['loa_low']:.1f} to {row['loa_high']:+.1f}\n"
+            f"bias {row['bias']:+.1f}, SD {row['sd']:.1f}\nLoA {row['loa_low']:.2f} to {row['loa_high']:+.2f}\n"
             f"r {row['r']:.2f}",
             transform=ax.transAxes,
             ha="right",
