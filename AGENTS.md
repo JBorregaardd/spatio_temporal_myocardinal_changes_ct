@@ -235,6 +235,26 @@
 * Use type hints
 * Do not add inline comments unless absolutely necessary.
 
+# Plot style
+
+Every figure in the repo follows one style, defined in `src/spatio_temporal_myocardinal_changes_ct/plot_style.py`
+(`demographics/low_ef_demographics.py` is an example):
+
+* Call `apply_style()` once after the imports (scripts outside `src` first add `<repo>/src` to `sys.path`). Do not
+    override its background, font sizes or colours in the script.
+* The background is always white, in the figure and in the saved file (no transparent or dark backgrounds).
+* No titles (`set_title`, `suptitle`): every figure gets a figure caption in the report. Say what a panel shows with
+    its axis labels and legend instead.
+* Axis labels, tick labels and legends must be large enough to read: use the style's sizes (`LABEL_SIZE`,
+    `TICK_SIZE`, `LEGEND_SIZE`) and at least `FONT_SIZE` for other text such as value labels and annotations. When a
+    figure gets wider, make the fonts larger rather than smaller.
+* Colours come from the light spring palette `SPRING` (sky, blossom, leaf, lilac, daffodil, mint, apricot), taken in
+    that order (`PALETTE`); with up to three groups, or in a scatter plot, use only the first three. Fill boxes, bars
+    and areas with `light(color)`, outline them in the full colour, and keep text in `TEXT_COLOR`, not the group's
+    colour. A group keeps the same colour in every figure.
+* Legends have no frame; put them outside the panels when they would cover data
+    (`plt.subplots(..., layout="constrained")` with `fig.legend(..., loc="outside lower center")`).
+
 # Documentation
 
 * If the project has a `docs/` folder, update documentation there as needed.

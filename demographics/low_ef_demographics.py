@@ -36,13 +36,22 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
-from apply_ef_calibration import EF_COLOR, GREY, LINKS_FILE, LOW_COLOR, LOW_EF_LINKS_FILE, TEXT_COLOR  # noqa: E402
-from apply_ef_calibration import normalize_id  # noqa: E402
+from apply_ef_calibration import LINKS_FILE, LOW_EF_LINKS_FILE, normalize_id  # noqa: E402
 from BSA import TRANSLATION_ID_COLUMNS, load_metadata_file  # noqa: E402
 from low_ef_groups import compare, describe, holm  # noqa: E402
 from main_statistics_df import load_demographics  # noqa: E402
 from pipeline import load_environment  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    FONT_SIZE,
+    SPRING,
+    TEXT_COLOR,
+    apply_style,
+    light,
+)
+
+apply_style()
 
 DATASET = "CGPS10"
 DATASETS = ("CGPS1", "CGPS10")
@@ -51,7 +60,8 @@ VARIABLES = {"age": "Age (years)", "weight_kg": "Weight (kg)", "height_cm": "Hei
 OUTLIER_IQR = 3.0
 SIGNIFICANCE = ((0.001, "***"), (0.01, "**"), (0.05, "*"))
 COHORTS = {"before": "Before removal", "after": "After removal", "removed": "Low EF (removed)"}
-COHORT_COLORS = {"before": GREY, "after": EF_COLOR, "removed": LOW_COLOR}
+COHORT_COLORS = {"before": SPRING["sky"], "after": SPRING["leaf"], "removed": SPRING["blossom"]}
+STAR_SIZE = 16
 SEXES = {"all": None, "men": 0, "women": 1}
 
 
@@ -342,7 +352,7 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
         tests: Output of ``comparison``.
         path: Output PNG.
     """
-    fig, axes = plt.subplots(1, len(VARIABLES) + 1, figsize=(3.1 * (len(VARIABLES) + 1), 3.4))
+    fig, axes = plt.subplots(1, len(VARIABLES) + 1, figsize=(3.6 * (len(VARIABLES) + 1), 4.4), layout="constrained")
     rng = np.random.default_rng(0)
     tests = tests.set_index(["subjects", "variable"])
     for ax, (column, label) in zip(axes, VARIABLES.items()):
@@ -359,15 +369,19 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
                     widths=0.65,
                     showfliers=False,
                     patch_artist=True,
-                    boxprops={"facecolor": "none", "edgecolor": COHORT_COLORS[name], "linewidth": 1.1},
-                    medianprops={"color": TEXT_COLOR, "linewidth": 1.4},
-                    whiskerprops={"color": COHORT_COLORS[name], "linewidth": 0.9},
-                    capprops={"color": COHORT_COLORS[name], "linewidth": 0.9},
+                    boxprops={
+                        "facecolor": light(COHORT_COLORS[name]),
+                        "edgecolor": COHORT_COLORS[name],
+                        "linewidth": 1.3,
+                    },
+                    medianprops={"color": TEXT_COLOR, "linewidth": 1.6},
+                    whiskerprops={"color": COHORT_COLORS[name], "linewidth": 1.1},
+                    capprops={"color": COHORT_COLORS[name], "linewidth": 1.1},
                 )
                 ax.scatter(
                     x + rng.uniform(-0.2, 0.2, len(values)),
                     values,
-                    s=5,
+                    s=8,
                     color=COHORT_COLORS[name],
                     alpha=0.7 if name == "removed" else max(0.05, min(0.35, 40 / len(values))),
                     linewidths=0,
@@ -382,44 +396,39 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
                     textcoords="offset points",
                     ha="center",
                     va="bottom",
-                    fontsize=11,
-                    color=TEXT_COLOR,
+                    fontsize=STAR_SIZE,
                 )
         pad = 0.1 * (high - low) if high > low else 1.0
         ax.set_ylim(low - pad, high + pad)
         ax.set_xticks([1.0, 4.4], ["Men", "Women"])
-        ax.set_title(label, fontsize=8.5, color=TEXT_COLOR, pad=14)
+        ax.set_ylabel(label)
     women_ax = axes[-1]
     for index, name in enumerate(COHORTS):
         known = cohort(table, name)["sex"].dropna()
         share = 100 * (known == 1).mean() if len(known) else 0.0
-        women_ax.bar(index, share, width=0.65, color=COHORT_COLORS[name], alpha=0.85)
-        women_ax.text(index, share, f"{share:.1f}%", ha="center", va="bottom", fontsize=7, color=TEXT_COLOR)
+        women_ax.bar(index, share, width=0.65, color=light(COHORT_COLORS[name]), edgecolor=COHORT_COLORS[name])
+        women_ax.text(index, share, f"{share:.1f}%", ha="center", va="bottom", fontsize=FONT_SIZE)
     removed = cohort(table, "removed")["sex"].dropna()
     women_ax.annotate(
         stars(tests["p_fisher"].get(("all", "women"), np.nan)),
         (2, 100 * (removed == 1).mean() if len(removed) else 0.0),
-        xytext=(0, 10),
+        xytext=(0, FONT_SIZE + 4),
         textcoords="offset points",
         ha="center",
         va="bottom",
-        fontsize=11,
-        color=TEXT_COLOR,
+        fontsize=STAR_SIZE,
     )
     women_ax.margins(y=0.15)
     women_ax.set_xticks(range(len(COHORTS)), ["Before", "After", "Removed"])
-    women_ax.set_title("Women (%)", fontsize=8.5, color=TEXT_COLOR, pad=14)
+    women_ax.set_ylabel("Women (%)")
     for ax in axes:
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.spines[["left", "bottom"]].set_color("#bbbbbb")
-        ax.tick_params(labelsize=7.5, colors=GREY)
-        ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
-        ax.set_axisbelow(True)
-    handles = [Patch(facecolor="none", edgecolor=COHORT_COLORS[name], linewidth=1.2) for name in COHORTS]
+        ax.grid(axis="y")
+    handles = [
+        Patch(facecolor=light(COHORT_COLORS[name]), edgecolor=COHORT_COLORS[name], linewidth=1.3) for name in COHORTS
+    ]
     labels = [f"{label} (n = {len(cohort(table, name))})" for name, label in COHORTS.items()]
-    fig.legend(handles, labels, loc="lower center", frameon=False, fontsize=8.5, ncol=3)
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
-    fig.savefig(path, dpi=300)
+    fig.legend(handles, labels, loc="outside lower center", ncol=3)
+    fig.savefig(path)
     plt.close(fig)
 
 
