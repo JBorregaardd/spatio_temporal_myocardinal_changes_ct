@@ -209,7 +209,15 @@
     overall and per sex, saved as `group_comparison.csv/.png` in `df/cfa/CGPS10_ef/groups/`. The mean segment wall thickness of the
     groups as bullseyes (women and men with normal and low EF, and the relative difference 100 * (low - normal) / normal in % per sex) is plotted with `uv run cfa/low_ef_bullseye.py` (`--statistic median_thickness`,
     `mean_thickness` or `max_thickness`; reads the dataset's `statistics_thickness_per_segment.csv`), saved as
-    `low_ef_bullseye_<statistic>.png/_difference.png/.csv` in the same folder. Histograms of the CFA-2 EF distribution of the true EF, the
+    `low_ef_bullseye_<statistic>.png/_difference.png/.csv` in the same folder. Whether removing the low-EF subjects
+    changes the demographics of the cohort is checked with `uv run demographics/low_ef_demographics.py` (after
+    `apply_ef_calibration.py`; before or after `clean_links.py`, as the cohort is the links table plus
+    `df/CGPS1_CGPS10_links_low_ef.csv`): sex, age, weight, height and BSA at CGPS10 from the metadata file
+    (`META_DATA_FILE`, the CGPS10 one) and translation table, before removal, after removal and of the removed
+    subjects, overall and per sex; missing height and weight are counted per cohort and left out of the statistics.
+    The change is the standardised mean difference (after - before), and the removed subjects are tested against
+    the kept ones (Welch, Mann-Whitney, Fisher for sex and for missingness). Saved as `cohort.csv`,
+    `descriptives.csv`, `comparison.csv`, `table1.csv` and `demographics.png` in `df/demographics/low_ef/`. Histograms of the CFA-2 EF distribution of the true EF, the
     uncorrected proxy, the paper's conversion and `volumes_plus` (cross-validated; one panel per estimate over the
     true EF in grey, mean ± SD of both in each legend; the Wasserstein distance to the true EF only in the CSV) are made with `uv run cfa/ef_distributions.py` (after
     `ef_calibration.py`), saved as `ef_distributions.png/.pdf/.csv` in `df/cfa/ef_calibration_own/`, together with
