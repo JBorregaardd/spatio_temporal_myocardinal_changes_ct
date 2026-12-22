@@ -333,8 +333,8 @@ def axis_range(values: pd.Series) -> tuple[float, float]:
 def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
     """Box plots of every variable per cohort, men and women side by side, and the share of women per cohort.
 
-    Values more than ``OUTLIER_IQR`` IQRs outside the quartiles are left out of the panel (their number is in its
-    title) but not out of the statistics. A star above the removed group marks a significant difference from the kept subjects (Mann-Whitney per sex,
+    Values more than ``OUTLIER_IQR`` IQRs outside the quartiles are left out of the panel but not out of the
+    statistics. A star above the removed group marks a significant difference from the kept subjects (Mann-Whitney per sex,
     Fisher's exact test for the share of women).
 
     Args:
@@ -387,13 +387,8 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
                 )
         pad = 0.1 * (high - low) if high > low else 1.0
         ax.set_ylim(low - pad, high + pad)
-        notes = []
-        if missing := int(table[column].isna().sum()):
-            notes.append(f"{missing} missing")
-        if hidden := int((~table[column].dropna().between(low, high)).sum()):
-            notes.append(f"{hidden} outlier{'s' if hidden > 1 else ''} not shown")
         ax.set_xticks([1.0, 4.4], ["Men", "Women"])
-        ax.set_title("\n".join([label, ", ".join(notes)]) if notes else label, fontsize=8.5, color=TEXT_COLOR, pad=14)
+        ax.set_title(label, fontsize=8.5, color=TEXT_COLOR, pad=14)
     women_ax = axes[-1]
     for index, name in enumerate(COHORTS):
         known = cohort(table, name)["sex"].dropna()
@@ -423,15 +418,7 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
     handles = [Patch(facecolor="none", edgecolor=COHORT_COLORS[name], linewidth=1.2) for name in COHORTS]
     labels = [f"{label} (n = {len(cohort(table, name))})" for name, label in COHORTS.items()]
     fig.legend(handles, labels, loc="lower center", frameon=False, fontsize=8.5, ncol=3)
-    fig.suptitle(
-        f"{DATASET} demographics before and after removing low EF "
-        "(* p < 0.05, ** p < 0.01, *** p < 0.001: removed vs kept)",
-        x=0.01,
-        ha="left",
-        fontsize=10,
-        color=TEXT_COLOR,
-    )
-    fig.tight_layout(rect=(0, 0.07, 1, 0.94))
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
     fig.savefig(path, dpi=300)
     plt.close(fig)
 
