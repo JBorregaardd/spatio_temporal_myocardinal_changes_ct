@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "demographics"))
 
 from low_ef_demographics import (  # noqa: E402
+    axis_range,
     cohort,
     cohort_links,
     comparison,
@@ -18,6 +19,7 @@ from low_ef_demographics import (  # noqa: E402
     plot,
     proportion_smd,
     smd,
+    stars,
     table1,
 )
 
@@ -40,7 +42,6 @@ def inputs() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
             "age": [60.0, 70.0, 65.0, 80.0],
             "height_cm": [180.0, np.nan, 165.0, 175.0],
             "weight_kg": [80.0, np.nan, 60.0, 90.0],
-            "bsa_m2": [2.0, np.nan, 1.66, 2.07],
         }
     )
     return links, low_ef, demographics
@@ -101,3 +102,12 @@ def test_table1_counts_subjects_per_cohort() -> None:
     table = load_cohort(*inputs())
     formatted = table1(descriptives(table), comparison(table)).set_index("variable")
     assert formatted.loc["N", ["Before removal", "After removal", "Low EF (removed)"]].tolist() == ["4", "2", "2"]
+
+
+def test_stars() -> None:
+    assert [stars(p) for p in (0.0005, 0.005, 0.03, 0.2, np.nan)] == ["***", "**", "*", "", ""]
+
+
+def test_axis_range_leaves_out_outliers() -> None:
+    values = pd.Series([80.0, 168.0, 170.0, 172.0, 175.0, 178.0, 180.0, np.nan])
+    assert axis_range(values) == (168.0, 180.0)
