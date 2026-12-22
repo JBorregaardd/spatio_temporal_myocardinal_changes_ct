@@ -214,7 +214,7 @@
     `apply_ef_calibration.py`; before or after `clean_links.py`, as the cohort is the links table plus
     `df/CGPS1_CGPS10_links_low_ef.csv`): sex, age, weight and height at CGPS10 from the metadata file
     (`META_DATA_FILE`, the CGPS10 one) and translation table, before removal, after removal and of the removed
-    subjects, overall and per sex (a star in the plot marks a removed group that differs significantly); missing
+    subjects, overall and per sex (the plot shows no p-values); missing
     height and weight are counted per cohort and left out of the statistics.
     The change is the standardised mean difference (after - before), and the removed subjects are tested against
     the kept ones (Welch, Mann-Whitney, Fisher for sex and for missingness). Saved as `cohort.csv`,
@@ -244,14 +244,15 @@ Every figure in the repo follows one style, defined in `src/spatio_temporal_myoc
     override its background, font sizes or colours in the script.
 * The background is always white, in the figure and in the saved file (no transparent or dark backgrounds).
 * No titles (`set_title`, `suptitle`): every figure gets a figure caption in the report. Say what a panel shows with
-    its axis labels and legend instead.
+    its axis labels and legend instead. No panel letters (A, B, C) either: they come from the subfigures in LaTeX.
 * Axis labels, tick labels and legends must be large enough to read: use the style's sizes (`LABEL_SIZE`,
     `TICK_SIZE`, `LEGEND_SIZE`) and at least `FONT_SIZE` for other text such as value labels and annotations. When a
     figure gets wider, make the fonts larger rather than smaller.
 * Colours come from the light spring palette `SPRING` (sky, blossom, leaf, lilac, daffodil, mint, apricot), taken in
     that order (`PALETTE`); with up to three groups, or in a scatter plot, use only the first three. Fill boxes, bars
     and areas with `light(color)`, outline them in the full colour, and keep text in `TEXT_COLOR`, not the group's
-    colour. A group keeps the same colour in every figure.
+    colour. A group keeps the same colour in every figure. Continuous colour maps (e.g. of the bullseye plots) keep
+    their own colours.
 * Legends have no frame; put them outside the panels when they would cover data
     (`plt.subplots(..., layout="constrained")` with `fig.legend(..., loc="outside lower center")`).
 

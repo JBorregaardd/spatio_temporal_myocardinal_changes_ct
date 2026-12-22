@@ -13,8 +13,7 @@
 # and Mann-Whitney U for the continuous variables, Fisher's exact test for sex); overall and per sex.
 # Saves in <PROJECT_ROOT>/df/demographics/low_ef/: cohort.csv (one row per subject with low_ef and the demographics), descriptives.csv
 # (n, n missing, mean, SD, median and IQR per cohort, sex group and variable), comparison.csv (SMD and removed vs kept tests), table1.csv
-# (formatted Table 1) and demographics.png (box plots per cohort and sex, share of women per cohort; * marks a removed group that
-# differs from the kept subjects: Mann-Whitney per sex, Fisher for the share of women).
+# (formatted Table 1) and demographics.png (box plots per cohort and sex, share of women per cohort; without p-values).
 # e.g. uv run demographics/low_ef_demographics.py
 #################################################################################################################################################
 
@@ -58,10 +57,8 @@ DATASETS = ("CGPS1", "CGPS10")
 OUTPUT_DIR = Path("df", "demographics", "low_ef")
 VARIABLES = {"age": "Age (years)", "weight_kg": "Weight (kg)", "height_cm": "Height (cm)"}
 OUTLIER_IQR = 3.0
-SIGNIFICANCE = ((0.001, "***"), (0.01, "**"), (0.05, "*"))
 COHORTS = {"before": "Before removal", "after": "After removal", "removed": "Low EF (removed)"}
 COHORT_COLORS = {"before": SPRING["sky"], "after": SPRING["leaf"], "removed": SPRING["blossom"]}
-STAR_SIZE = 16
 SEXES = {"all": None, "men": 0, "women": 1}
 
 
@@ -318,13 +315,6 @@ def table1(description: pd.DataFrame, tests: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame([header, *rows])
 
 
-def stars(p: float) -> str:
-    """``***``, ``**`` or ``*`` for p below 0.001, 0.01 or 0.05; empty otherwise or when NaN."""
-    if not np.isfinite(p):
-        return ""
-    return next((mark for level, mark in SIGNIFICANCE if p < level), "")
-
-
 def axis_range(values: pd.Series) -> tuple[float, float]:
     """The y range of a panel: the values within ``OUTLIER_IQR`` IQRs of the quartiles, so outliers fall outside.
 
@@ -340,21 +330,18 @@ def axis_range(values: pd.Series) -> tuple[float, float]:
     return inside.min(), inside.max()
 
 
-def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
+def plot(table: pd.DataFrame, path: Path) -> None:
     """Box plots of every variable per cohort, men and women side by side, and the share of women per cohort.
 
     Values more than ``OUTLIER_IQR`` IQRs outside the quartiles are left out of the panel but not out of the
-    statistics. A star above the removed group marks a significant difference from the kept subjects (Mann-Whitney per sex,
-    Fisher's exact test for the share of women).
+    statistics. The figure shows no p-values.
 
     Args:
         table: Output of ``load_cohort``.
-        tests: Output of ``comparison``.
         path: Output PNG.
     """
     fig, axes = plt.subplots(1, len(VARIABLES) + 1, figsize=(3.6 * (len(VARIABLES) + 1), 4.4), layout="constrained")
     rng = np.random.default_rng(0)
-    tests = tests.set_index(["subjects", "variable"])
     for ax, (column, label) in zip(axes, VARIABLES.items()):
         low, high = axis_range(table[column])
         for offset, sex in ((0.0, "men"), (3.4, "women")):
@@ -387,17 +374,6 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
                     linewidths=0,
                     zorder=3,
                 )
-            removed = by_sex(cohort(table, "removed"), sex)[column].dropna()
-            if not removed.empty:
-                ax.annotate(
-                    stars(tests["p_mannwhitney"].get((sex, column), np.nan)),
-                    (offset + 2, min(removed.max(), high)),
-                    xytext=(0, 2),
-                    textcoords="offset points",
-                    ha="center",
-                    va="bottom",
-                    fontsize=STAR_SIZE,
-                )
         pad = 0.1 * (high - low) if high > low else 1.0
         ax.set_ylim(low - pad, high + pad)
         ax.set_xticks([1.0, 4.4], ["Men", "Women"])
@@ -408,16 +384,6 @@ def plot(table: pd.DataFrame, tests: pd.DataFrame, path: Path) -> None:
         share = 100 * (known == 1).mean() if len(known) else 0.0
         women_ax.bar(index, share, width=0.65, color=light(COHORT_COLORS[name]), edgecolor=COHORT_COLORS[name])
         women_ax.text(index, share, f"{share:.1f}%", ha="center", va="bottom", fontsize=FONT_SIZE)
-    removed = cohort(table, "removed")["sex"].dropna()
-    women_ax.annotate(
-        stars(tests["p_fisher"].get(("all", "women"), np.nan)),
-        (2, 100 * (removed == 1).mean() if len(removed) else 0.0),
-        xytext=(0, FONT_SIZE + 4),
-        textcoords="offset points",
-        ha="center",
-        va="bottom",
-        fontsize=STAR_SIZE,
-    )
     women_ax.margins(y=0.15)
     women_ax.set_xticks(range(len(COHORTS)), ["Before", "After", "Removed"])
     women_ax.set_ylabel("Women (%)")
@@ -472,7 +438,7 @@ if __name__ == "__main__":
     description.to_csv(output_dir / "descriptives.csv", index=False)
     tests.to_csv(output_dir / "comparison.csv", index=False)
     formatted.to_csv(output_dir / "table1.csv", index=False)
-    plot(table, tests, output_dir / "demographics.png")
+    plot(table, output_dir / "demographics.png")
 
     print(
         f"{len(table)} subjects before removal, {int(table['low_ef'].sum())} low EF removed, "

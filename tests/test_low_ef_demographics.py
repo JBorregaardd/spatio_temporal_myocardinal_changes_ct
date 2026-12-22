@@ -19,7 +19,6 @@ from low_ef_demographics import (  # noqa: E402
     plot,
     proportion_smd,
     smd,
-    stars,
     table1,
 )
 
@@ -94,7 +93,7 @@ def test_comparison_and_table1_rows() -> None:
 def test_plot_writes_png(tmp_path: Path) -> None:
     table = load_cohort(*inputs())
     path = tmp_path / "demographics.png"
-    plot(table, comparison(table), path)
+    plot(table, path)
     assert path.is_file()
 
 
@@ -102,10 +101,6 @@ def test_table1_counts_subjects_per_cohort() -> None:
     table = load_cohort(*inputs())
     formatted = table1(descriptives(table), comparison(table)).set_index("variable")
     assert formatted.loc["N", ["Before removal", "After removal", "Low EF (removed)"]].tolist() == ["4", "2", "2"]
-
-
-def test_stars() -> None:
-    assert [stars(p) for p in (0.0005, 0.005, 0.03, 0.2, np.nan)] == ["***", "**", "*", "", ""]
 
 
 def test_axis_range_leaves_out_outliers() -> None:
