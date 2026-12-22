@@ -29,16 +29,22 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import to_rgba  # noqa: E402
+from matplotlib.legend_handler import HandlerTuple  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 from scipy.stats import wasserstein_distance  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
-from ef_calibration import RESULT_FOLDER  # noqa: E402
+from ef_calibration import COLORS, RESULT_FOLDER  # noqa: E402
 from pipeline import load_environment  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, MUTED_COLOR, apply_style  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
+
+apply_style()
 
 APPROACHES = {
     "ef_true": "True EF (end-diastole to end-systole)",
@@ -46,9 +52,13 @@ APPROACHES = {
     "pred_paper": r"Isma'eel et al., $0.782\,EF_{best} + 20.76$",
     "pred_volumes_plus": r"Ours, $EF_{corr}$ (corrected end-diastolic volume)",
 }
-TRUE_COLOR = "#666666"
-METHOD_COLOR = "#257de0"
-TEXT_COLOR = "#191919"
+LEGEND_LABELS = {
+    "ef_true": "True EF",
+    "pred_uncorrected": r"$EF_{best}$",
+    "pred_paper": "Isma'eel et al.",
+    "pred_volumes_plus": r"$EF_{corr}$ (ours)",
+}
+TRUE_COLOR = MUTED_COLOR
 BIN_WIDTH = 2.0
 MODELS = {"pred_uncorrected": "uncorrected", "pred_paper": "paper", "pred_volumes_plus": "volumes_plus"}
 
@@ -105,6 +115,8 @@ def distribution_table(predictions: pd.DataFrame) -> pd.DataFrame:
 def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
     """Histograms of the three estimates on a shared EF axis, each over the true EF in grey.
 
+    Each panel's legend names its estimate (``LEGEND_LABELS``) with the mean ± SD of the estimate and the true EF.
+
     Args:
         predictions: ``predictions.csv`` of ``ef_calibration.py``.
         stats: Output of ``distribution_table``.
@@ -123,41 +135,43 @@ def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
     stats = stats.set_index("approach")
     true = stats.loc["ef_true"]
 
-    fig, axes = plt.subplots(len(MODELS), 1, figsize=(6.6, 6.4), sharex=True, sharey=True)
-    for ax, column in zip(axes, MODELS):
-        row = stats.loc[column]
+    fig, axes = plt.subplots(len(MODELS), 1, figsize=(8.0, 8.4), sharex=True, sharey=True)
+    for ax, (column, model) in zip(axes, MODELS.items()):
+        row, color = stats.loc[column], COLORS[model]
         ax.stairs(counts["ef_true"], bins, fill=True, color=TRUE_COLOR, alpha=0.18, linewidth=0)
-        ax.stairs(counts[column], bins, fill=True, color=METHOD_COLOR, alpha=0.55, linewidth=0)
-        ax.stairs(counts[column], bins, color=METHOD_COLOR, linewidth=1.3)
+        ax.stairs(counts[column], bins, fill=True, color=color, alpha=0.4, linewidth=0)
+        ax.stairs(counts[column], bins, color=color, linewidth=1.5)
         ax.stairs(counts["ef_true"], bins, color=TRUE_COLOR, linewidth=1.3)
         ax.axvline(true["mean"], color=TRUE_COLOR, linewidth=1.1, linestyle="--")
-        ax.axvline(row["mean"], color=METHOD_COLOR, linewidth=1.3)
+        ax.axvline(row["mean"], color=color, linewidth=1.5)
         handles = [
             Patch(facecolor=to_rgba(TRUE_COLOR, 0.18), edgecolor=TRUE_COLOR, linewidth=1.3),
-            Patch(facecolor=to_rgba(METHOD_COLOR, 0.55), edgecolor=METHOD_COLOR, linewidth=1.3),
+            Patch(facecolor=to_rgba(color, 0.4), edgecolor=color, linewidth=1.5),
+            (
+                Line2D([], [], color=TRUE_COLOR, linewidth=1.1, linestyle="--"),
+                Line2D([], [], color=color, linewidth=1.5),
+            ),
         ]
         labels = [
-            f"True EF: {true['mean']:.1f} ± {true['sd']:.1f}%",
-            f"Estimate: {row['mean']:.1f} ± {row['sd']:.1f}%",
+            f"{LEGEND_LABELS['ef_true']}: {true['mean']:.1f} ± {true['sd']:.1f}%",
+            f"{LEGEND_LABELS[column]}: {row['mean']:.1f} ± {row['sd']:.1f}%",
+            "Means",
         ]
-        ax.legend(handles, labels, frameon=False, fontsize=8, loc="upper left", handlelength=1.4, borderaxespad=0.2)
-        ax.set_title(row["label"], loc="left", fontsize=9.5, color=TEXT_COLOR, pad=4)
+        ax.legend(
+            handles,
+            labels,
+            loc="upper left",
+            handlelength=2.4,
+            borderaxespad=0.2,
+            handler_map={tuple: HandlerTuple(ndivide=None)},
+        )
         ax.set_ylim(0, ymax)
         ax.set_xlim(low, high)
-        ax.set_ylabel("Patients", fontsize=8.5, color=TEXT_COLOR)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.spines[["left", "bottom"]].set_color("#bbbbbb")
-        ax.tick_params(labelsize=8, colors="#666666")
-        ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
-        ax.set_axisbelow(True)
-    axes[-1].set_xlabel("Ejection fraction (%)", fontsize=9, color=TEXT_COLOR)
-    fig.suptitle(
-        f"EF distribution in CFA-2 (n = {int(true['n_patients'])}, cross-validated; mean ± SD, lines at the means)",
-        fontsize=10,
-        color=TEXT_COLOR,
-    )
+        ax.set_ylabel("Patients")
+        ax.grid(axis="y")
+    axes[-1].set_xlabel("Ejection fraction (%)")
     fig.tight_layout()
-    fig.savefig(path, dpi=300)
+    fig.savefig(path)
     fig.savefig(path.with_suffix(".pdf"))
     plt.close(fig)
 
@@ -215,6 +229,8 @@ def one_row_per_patient(predictions: pd.DataFrame, seed: int) -> pd.DataFrame:
 def plot_agreement(predictions: pd.DataFrame, path: Path, seed: int = 0) -> pd.DataFrame:
     """Estimated vs true EF of every patient, one panel per method, with the identity line and the limits of agreement.
 
+    The figure legend names the methods by their colour (``LEGEND_LABELS``).
+
     Args:
         predictions: ``predictions.csv`` of ``ef_calibration.py``.
         path: Output PNG; a PDF is saved next to it.
@@ -227,16 +243,14 @@ def plot_agreement(predictions: pd.DataFrame, path: Path, seed: int = 0) -> pd.D
     points = one_row_per_patient(predictions, seed)
     values = points[["ef_true", *MODELS]].to_numpy(dtype=float)
     low, high = np.floor(np.nanpercentile(values, 0.2) / 5) * 5, np.ceil(np.nanpercentile(values, 99.8) / 5) * 5
-    fig, axes = plt.subplots(1, len(MODELS), figsize=(10.5, 4.2), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, len(MODELS), figsize=(13.5, 5.0), sharex=True, sharey=True)
     for ax, (column, model) in zip(axes, MODELS.items()):
-        row = agreement.loc[model]
+        row, color = agreement.loc[model], COLORS[model]
         x = np.linspace(low, high, 2)
-        ax.fill_between(x, x + row["loa_low"], x + row["loa_high"], color=METHOD_COLOR, alpha=0.12, linewidth=0)
-        ax.plot(x, x, color=TRUE_COLOR, linewidth=1.2, label="Estimate = true")
-        ax.plot(x, x + row["bias"], color=METHOD_COLOR, linewidth=1.2, linestyle="--", label="Bias")
-        ax.scatter(
-            points["ef_true"], np.clip(points[column], low, high), s=7, color=METHOD_COLOR, alpha=0.45, linewidths=0
-        )
+        ax.fill_between(x, x + row["loa_low"], x + row["loa_high"], color=color, alpha=0.18, linewidth=0)
+        ax.plot(x, x, color=TRUE_COLOR, linewidth=1.2)
+        ax.plot(x, x + row["bias"], color=color, linewidth=1.4, linestyle="--")
+        ax.scatter(points["ef_true"], np.clip(points[column], low, high), s=9, color=color, alpha=0.5, linewidths=0)
         ax.text(
             0.97,
             0.04,
@@ -245,25 +259,25 @@ def plot_agreement(predictions: pd.DataFrame, path: Path, seed: int = 0) -> pd.D
             transform=ax.transAxes,
             ha="right",
             va="bottom",
-            fontsize=8,
-            color=TEXT_COLOR,
+            fontsize=FONT_SIZE,
         )
-        ax.set_title(APPROACHES[column], loc="left", fontsize=9, color=TEXT_COLOR)
-        ax.set(xlim=(low, high), ylim=(low, high), aspect="equal")
-        ax.set_xlabel("True EF (%)", fontsize=9, color=TEXT_COLOR)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.tick_params(labelsize=8, colors="#666666")
-        ax.grid(color="#eeeeee", linewidth=0.6)
-        ax.set_axisbelow(True)
-    axes[0].set_ylabel("Estimated EF (%)", fontsize=9, color=TEXT_COLOR)
-    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
-    fig.suptitle(
-        f"Estimated vs true EF per patient in CFA-2 (n = {len(points)}, cross-validated; band: 95% limits of agreement)",
-        fontsize=10,
-        color=TEXT_COLOR,
-    )
+        ax.set(xlim=(low, high), ylim=(low, high))
+        ax.set_box_aspect(1)
+        ax.set_xlabel("True EF (%)")
+        ax.grid()
+    axes[0].set_ylabel("Estimated EF (%)")
+    handles = [
+        *(
+            Line2D([], [], marker="o", linestyle="none", markersize=8, color=COLORS[model], label=LEGEND_LABELS[column])
+            for column, model in MODELS.items()
+        ),
+        Line2D([], [], color=TRUE_COLOR, linewidth=1.2, label="Estimate = true"),
+        Line2D([], [], color=TRUE_COLOR, linewidth=1.4, linestyle="--", label="Bias"),
+        Patch(facecolor=to_rgba(TRUE_COLOR, 0.18), label="95% limits of agreement"),
+    ]
     fig.tight_layout()
-    fig.savefig(path, dpi=300, bbox_inches="tight")
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=3)
+    fig.savefig(path, bbox_inches="tight")
     fig.savefig(path.with_suffix(".pdf"), bbox_inches="tight")
     plt.close(fig)
     return agreement

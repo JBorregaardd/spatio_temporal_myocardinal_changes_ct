@@ -35,6 +35,7 @@ for folder in (
     "repeated_measures",
     os.path.join("repeated_measures", "bullseye"),
     "cfa",
+    "src",
 ):
     sys.path.insert(0, os.path.join(REPO_ROOT, folder))
 
@@ -44,7 +45,10 @@ from low_ef_groups import GROUPS  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import SEX_TITLES  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import apply_style  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
+
+apply_style()
 
 STATISTICS = {
     "median_thickness": "median",
@@ -110,13 +114,12 @@ def group_summary(table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def mean_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figure:
+def mean_figure(summary: pd.DataFrame, statistic: str) -> plt.Figure:
     """Four bullseyes of the mean segment thickness: women and men, each with normal and low EF.
 
     Args:
         summary: Output of ``group_summary``.
         statistic: Segment statistic, a key of ``STATISTICS``.
-        dataset: Dataset name for the title.
 
     Returns:
         The figure.
@@ -141,17 +144,15 @@ def mean_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figu
         ScalarMappable(norm=norm, cmap=MEAN_CMAP), ax=axes, orientation="horizontal", shrink=0.4, aspect=40, pad=0.04
     )
     colorbar.set_label(f"Mean of the segment {STATISTICS[statistic]} wall thickness (mm)")
-    fig.suptitle(f"{dataset}: LV wall thickness per AHA segment, low vs normal EF", fontsize=15)
     return fig
 
 
-def difference_figure(summary: pd.DataFrame, statistic: str, dataset: str) -> plt.Figure:
+def difference_figure(summary: pd.DataFrame, statistic: str) -> plt.Figure:
     """Two bullseyes of the relative difference low - normal EF of the mean segment thickness (%), women and men.
 
     Args:
         summary: Output of ``group_summary``.
         statistic: Segment statistic, a key of ``STATISTICS``.
-        dataset: Dataset name for the title.
 
     Returns:
         The figure.
@@ -229,10 +230,10 @@ if __name__ == "__main__":
     name = f"low_ef_bullseye_{args.statistic}"
     summary.to_csv(output_dir / f"{name}.csv", index=False)
     for figure, suffix in (
-        (mean_figure(summary, args.statistic, args.dataset), ""),
-        (difference_figure(summary, args.statistic, args.dataset), "_difference"),
+        (mean_figure(summary, args.statistic), ""),
+        (difference_figure(summary, args.statistic), "_difference"),
     ):
-        figure.savefig(output_dir / f"{name}{suffix}.png", dpi=300, bbox_inches="tight")
+        figure.savefig(output_dir / f"{name}{suffix}.png", bbox_inches="tight")
         plt.close(figure)
 
     print(summary.round(3).to_string(index=False))

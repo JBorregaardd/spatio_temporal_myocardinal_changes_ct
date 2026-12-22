@@ -15,6 +15,7 @@
 import argparse
 import os
 import sys
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -30,10 +31,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
-from apply_ef_calibration import EF_COLOR, GREY, LOW_COLOR, MODEL, SUMMARY_FILE, TEXT_COLOR, normalize_id  # noqa: E402
+from apply_ef_calibration import EF_COLOR, LOW_COLOR, MODEL, SUMMARY_FILE, normalize_id  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, TEXT_COLOR, apply_style, light  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
+
+apply_style()
 
 MEASUREMENTS = {
     "age": "Age (years)",
@@ -52,6 +57,7 @@ MEASUREMENTS = {
     "Sphericity_index": "Sphericity index",
 }
 GROUPS = {"normal": "Normal EF", "low": "Low EF"}
+LABEL_WIDTH = 30
 SEXES = {"all": None, "men": 0, "women": 1}
 
 
@@ -200,19 +206,21 @@ def sex_table(table: pd.DataFrame) -> str:
     return f"{'; '.join(parts)}; Fisher p = {p:.3g}"
 
 
-def plot(table: pd.DataFrame, comparison: pd.DataFrame, dataset: str, path: Path) -> None:
+def plot(table: pd.DataFrame, comparison: pd.DataFrame, path: Path) -> None:
     """Box plot and points of every measurement per EF group, men and women side by side.
+
+    The measurement is the y label of its panel (wrapped after ``LABEL_WIDTH`` characters); above each sex is the
+    Holm-adjusted Mann-Whitney p-value.
 
     Args:
         table: Output of ``load_groups``.
         comparison: Output of ``comparison_table``.
-        dataset: Dataset name for the title.
         path: Output PNG.
     """
     columns = [column for column in MEASUREMENTS if column in table.columns]
     n_cols = 4
     n_rows = int(np.ceil(len(columns) / n_cols))
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.0 * n_cols, 2.6 * n_rows))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.8 * n_cols, 3.6 * n_rows), layout="constrained")
     rng = np.random.default_rng(0)
     colors = {"normal": EF_COLOR, "low": LOW_COLOR}
     positions = {("men", "normal"): 0.0, ("men", "low"): 0.8, ("women", "normal"): 2.0, ("women", "low"): 2.8}
@@ -230,16 +238,16 @@ def plot(table: pd.DataFrame, comparison: pd.DataFrame, dataset: str, path: Path
                     widths=0.6,
                     showfliers=False,
                     patch_artist=True,
-                    boxprops={"facecolor": "none", "edgecolor": GREY, "linewidth": 0.9},
-                    medianprops={"color": TEXT_COLOR, "linewidth": 1.4},
-                    whiskerprops={"color": GREY, "linewidth": 0.9},
-                    capprops={"color": GREY, "linewidth": 0.9},
+                    boxprops={"facecolor": light(colors[group]), "edgecolor": colors[group], "linewidth": 1.2},
+                    medianprops={"color": TEXT_COLOR, "linewidth": 1.5},
+                    whiskerprops={"color": colors[group], "linewidth": 1.0},
+                    capprops={"color": colors[group], "linewidth": 1.0},
                 )
                 alpha = 0.7 if group == "low" else max(0.08, min(0.4, 40 / len(values)))
                 ax.scatter(
                     x + rng.uniform(-0.2, 0.2, len(values)),
                     values,
-                    s=6,
+                    s=8,
                     color=colors[group],
                     alpha=alpha,
                     linewidths=0,
@@ -254,31 +262,19 @@ def plot(table: pd.DataFrame, comparison: pd.DataFrame, dataset: str, path: Path
                     transform=ax.get_xaxis_transform(),
                     ha="center",
                     va="bottom",
-                    fontsize=7,
-                    color=TEXT_COLOR,
+                    fontsize=FONT_SIZE,
                 )
         ax.set_xticks([0.4, 2.4], ["Men", "Women"])
-        ax.set_title(MEASUREMENTS[column], fontsize=8.5, color=TEXT_COLOR, pad=12)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.spines[["left", "bottom"]].set_color("#bbbbbb")
-        ax.tick_params(labelsize=7.5, colors=GREY)
-        ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
-        ax.set_axisbelow(True)
+        ax.set_xlabel("Sex")
+        ax.set_ylabel(textwrap.fill(MEASUREMENTS[column], LABEL_WIDTH))
+        ax.grid(axis="y")
     for ax in axes.flat[len(columns) :]:
         ax.set_visible(False)
     counts = table["group"].value_counts()
-    handles = [Patch(facecolor=colors[group], alpha=0.75) for group in GROUPS]
+    handles = [Patch(facecolor=light(colors[group]), edgecolor=colors[group], linewidth=1.2) for group in GROUPS]
     labels = [f"{GROUPS[group]} (n = {counts.get(group, 0)})" for group in GROUPS]
-    fig.legend(handles, labels, loc="upper right", frameon=False, fontsize=9, ncol=2)
-    fig.suptitle(
-        f"{dataset}: low vs normal EF (box: median and IQR; p: Mann-Whitney, Holm-adjusted per sex)",
-        x=0.01,
-        ha="left",
-        fontsize=10,
-        color=TEXT_COLOR,
-    )
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
-    fig.savefig(path, dpi=300)
+    fig.legend(handles, labels, loc="outside lower center", ncol=2)
+    fig.savefig(path)
     plt.close(fig)
 
 
@@ -319,7 +315,7 @@ if __name__ == "__main__":
     output_dir = ef_dir / "groups"
     output_dir.mkdir(parents=True, exist_ok=True)
     comparison.to_csv(output_dir / "group_comparison.csv", index=False)
-    plot(table, comparison, args.dataset, output_dir / "group_comparison.png")
+    plot(table, comparison, output_dir / "group_comparison.png")
 
     print(
         f"{len(table)} subjects: {(table['group'] == 'low').sum()} low EF, {(table['group'] == 'normal').sum()} normal"

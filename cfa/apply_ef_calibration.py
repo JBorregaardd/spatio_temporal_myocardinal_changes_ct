@@ -40,10 +40,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from ef_calibration import EDV_FEATURES, RESULT_FOLDER, SCAN_PHASES_FILE, predict  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, MUTED_COLOR, SPRING, apply_style, light  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
+
+apply_style()
 
 MODEL = "volumes_plus"
 EF_THRESHOLD = 50.0
@@ -54,10 +58,8 @@ TERMS = [
 ]
 LINKS_FILE = Path("df", "CGPS1_CGPS10_links.csv")
 LOW_EF_LINKS_FILE = Path("df", "CGPS1_CGPS10_links_low_ef.csv")
-EF_COLOR = "#257de0"
-LOW_COLOR = "#d95f30"
-GREY = "#666666"
-TEXT_COLOR = "#191919"
+EF_COLOR = SPRING["leaf"]
+LOW_COLOR = SPRING["blossom"]
 BIN_WIDTH = 2.0
 
 
@@ -243,7 +245,7 @@ def summarize(table: pd.DataFrame, cutoff: float) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, segmentation_bias: float = 0.0) -> None:
+def plot_cutoff(table: pd.DataFrame, cutoff: float, path: Path, segmentation_bias: float = 0.0) -> None:
     """Histogram of the corrected EF with the cutoff used and the usual 50% threshold.
 
     The bins are aligned on the cutoff, so every bar is either fully below it (flagged) or above it. When the cutoff is
@@ -252,7 +254,6 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, se
     Args:
         table: Output of ``apply_model``.
         cutoff: Low-EF cutoff (%) used to flag the subjects.
-        dataset: Dataset name for the title.
         path: Output PNG.
         segmentation_bias: TotalSegmentator bias (EF points) subtracted from the 50% threshold to give the cutoff; 0 when
             the cutoff was not made that way.
@@ -268,22 +269,21 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, se
     below = bins[:-1] < cutoff
     n_low = int((values < cutoff).sum())
 
-    fig, ax = plt.subplots(figsize=(6.8, 4.9))
+    fig, ax = plt.subplots(figsize=(8.0, 6.0))
     ax.bar(
         bins[:-1],
         counts,
         width=BIN_WIDTH,
         align="edge",
-        color=np.where(below, LOW_COLOR, EF_COLOR),
-        alpha=0.75,
-        edgecolor="white",
-        linewidth=0.6,
+        color=np.where(below, light(LOW_COLOR), light(EF_COLOR)),
+        edgecolor=np.where(below, LOW_COLOR, EF_COLOR),
+        linewidth=0.8,
     )
     ymax = 1.3 * max(counts.max(), 1)
     lines = [
         (
             EF_THRESHOLD,
-            LOW_COLOR if same else GREY,
+            LOW_COLOR if same else MUTED_COLOR,
             "-" if same else "--",
             0.97,
             "Usual threshold for a low EF" + (", cutoff used" if same else ""),
@@ -298,11 +298,11 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, se
         lines.append((cutoff, LOW_COLOR, "-", 0.89, reason))
     for x, color, style, height, _ in lines:
         ax.axvline(x, color=color, linewidth=1.4 if color == LOW_COLOR else 1.1, linestyle=style)
-        ax.text(x, height * ymax, f" {x:.2f}%" if x != EF_THRESHOLD else f" {x:g}%", color=TEXT_COLOR, fontsize=8)
+        ax.text(x, height * ymax, f" {x:.2f}%" if x != EF_THRESHOLD else f" {x:g}%", fontsize=FONT_SIZE)
 
     handles = [
-        Patch(facecolor=LOW_COLOR, alpha=0.75),
-        Patch(facecolor=EF_COLOR, alpha=0.75),
+        Patch(facecolor=light(LOW_COLOR), edgecolor=LOW_COLOR),
+        Patch(facecolor=light(EF_COLOR), edgecolor=EF_COLOR),
         *(
             Line2D([], [], color=color, linewidth=1.4 if color == LOW_COLOR else 1.1, linestyle=style)
             for _, color, style, _, _ in lines
@@ -316,8 +316,6 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, se
     ax.legend(
         handles,
         labels,
-        frameon=False,
-        fontsize=8,
         loc="upper left",
         bbox_to_anchor=(0.0, -0.16),
         borderaxespad=0.0,
@@ -325,21 +323,11 @@ def plot_cutoff(table: pd.DataFrame, cutoff: float, dataset: str, path: Path, se
     )
     ax.set_xlim(low, high)
     ax.set_ylim(0, ymax * 1.05)
-    ax.set_xlabel(r"Corrected ejection fraction, $EF_{corr}$ (%)", fontsize=9, color=TEXT_COLOR)
-    ax.set_ylabel("Subjects", fontsize=9, color=TEXT_COLOR)
-    ax.set_title(
-        f"{dataset}: corrected EF (n = {len(values)}, {np.nanmean(values):.1f} ± {np.nanstd(values, ddof=1):.1f}%)",
-        loc="left",
-        fontsize=10,
-        color=TEXT_COLOR,
-    )
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.spines[["left", "bottom"]].set_color("#bbbbbb")
-    ax.tick_params(labelsize=8, colors=GREY)
-    ax.grid(axis="y", color="#eeeeee", linewidth=0.6)
-    ax.set_axisbelow(True)
+    ax.set_xlabel(r"Corrected ejection fraction, $EF_{corr}$ (%)")
+    ax.set_ylabel("Subjects")
+    ax.grid(axis="y")
     fig.tight_layout()
-    fig.savefig(path, dpi=300, bbox_inches="tight")
+    fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -461,7 +449,7 @@ if __name__ == "__main__":
         if unlinked:
             print(f"  {len(unlinked)} low-EF subjects are in no link: {', '.join(unlinked)}")
         print(f"  Remove them with: uv run comparative_analysis/clean_links.py --exclude {LOW_EF_LINKS_FILE} --dry-run")
-    plot_cutoff(result, cutoff, args.dataset, output_dir / "ef_cutoff.png", args.segmentation_bias)
+    plot_cutoff(result, cutoff, output_dir / "ef_cutoff.png", args.segmentation_bias)
 
     print(f"\nEF distribution and subjects below {cutoff:.2f}%:\n{stats.round(1).to_string(index=False)}")
     flagged = result[result["low_ef"]].sort_values(f"ef_{MODEL}")

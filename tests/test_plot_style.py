@@ -23,6 +23,8 @@ def test_apply_style_sets_white_background_sizes_and_palette() -> None:
     assert plt.rcParams["savefig.facecolor"] == BACKGROUND
     assert plt.rcParams["axes.labelsize"] == LABEL_SIZE
     assert plt.rcParams["legend.fontsize"] == LEGEND_SIZE
+    assert plt.rcParams["savefig.bbox"] == "tight"
+    assert plt.rcParams["font.sans-serif"][0] == "Helvetica"
     assert [to_hex(color) for color in plt.rcParams["axes.prop_cycle"].by_key()["color"]] == PALETTE
     plt.close(fig)
 

@@ -52,10 +52,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import load_environment  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import AXIS_COLOR, MUTED_COLOR, SPRING, apply_style  # noqa: E402
 from volume import MID_DIASTOLIC_EF_INTERCEPT, MID_DIASTOLIC_EF_SLOPE  # noqa: E402
 from volume_curves import CURVES_FILE, OUTPUT_FOLDER, PATIENTS_FILE  # noqa: E402
+
+apply_style()
 
 SCAN_PHASES_FILE = "scan_phases.csv"
 RESULT_FOLDER = "ef_calibration"
@@ -68,12 +72,12 @@ TIMINGS = ("own", "percent")
 MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes", "volumes_plus")
 EDV_FEATURES = ("v_best_ml", "best_phase_pct", "lvm_best_ml")
 COLORS = {
-    "uncorrected": "#52514e",
-    "paper": "#eb6834",
-    "linear": "#2a78d6",
-    "linear_phase": "#1baf7a",
-    "volumes": "#6250d6",
-    "volumes_plus": "#eda100",
+    "uncorrected": SPRING["lilac"],
+    "paper": SPRING["sky"],
+    "linear": SPRING["blossom"],
+    "linear_phase": SPRING["leaf"],
+    "volumes": SPRING["daffodil"],
+    "volumes_plus": SPRING["mint"],
 }
 
 
@@ -450,44 +454,49 @@ def diagnostics(table: pd.DataFrame) -> pd.DataFrame:
 def plot(predictions: pd.DataFrame, coefficients: dict[str, np.ndarray], step: float, label: str, path: Path) -> None:
     """Plot the true vs proxy EF at one ES step with the lines of the linear models, and Bland-Altman plots.
 
+    Three panels per row. Each Bland-Altman panel names its model, bias and limits of agreement in a legend above it;
+    they share their axis ranges.
+
     Args:
         predictions: Output of ``cross_validate``.
         coefficients: Output of ``fit_models`` on all patients.
         step: ``es_step`` of the points (an ES phase or a shift from the own end-systole).
-        label: Description of the ES timing for the axis and title, e.g. ``35%``.
+        label: Description of the ES timing for the axis, e.g. ``35%``.
         path: Output PNG.
     """
     rows = predictions[predictions["es_step"] == step]
     phase = rows["es_phase_pct"].mean()
     models = [model for model in MODELS if model != "uncorrected"]
-    fig, axes = plt.subplots(1, 1 + len(models), figsize=(4.2 * (1 + len(models)), 4.2))
+    n_cols = 3
+    n_rows = int(np.ceil((1 + len(models)) / n_cols))
+    fig, grid = plt.subplots(n_rows, n_cols, figsize=(5.2 * n_cols, 5.6 * n_rows), layout="constrained")
+    axes = list(grid.flat)
+    for ax in axes[1 + len(models) :]:
+        ax.set_visible(False)
+    for ax in axes[2 : 1 + len(models)]:
+        ax.sharex(axes[1])
+        ax.sharey(axes[1])
     ax = axes[0]
-    ax.scatter(rows["ef_proxy"], rows["ef_true"], s=14, color="#2a78d6", alpha=0.6, linewidths=0)
+    ax.scatter(rows["ef_proxy"], rows["ef_true"], s=14, color=MUTED_COLOR, alpha=0.4, linewidths=0, label="Patients")
     x = np.linspace(rows["ef_proxy"].min(), rows["ef_proxy"].max(), 50)
     line = pd.DataFrame({"ef_proxy": x, "es_phase_pct": phase})
     for model in ("paper", "linear", "linear_phase"):
         ax.plot(x, predict(model, coefficients, line), color=COLORS[model], lw=2, label=model)
-    ax.plot(x, x, color="#52514e", lw=1, ls="--", label="identity")
+    ax.plot(x, x, color=MUTED_COLOR, lw=1, ls="--", label="identity")
     ax.set(xlabel=f"Proxy EF, best phase to ES at {label} (%)", ylabel="True EF, max to min volume (%)")
-    ax.legend(frameon=False, fontsize=8)
+    ax.legend()
     for ax, model in zip(axes[1:], models):
         pred = rows[f"pred_{model}"]
         mean, diff = (pred + rows["ef_true"]) / 2, pred - rows["ef_true"]
         bias, sd = diff.mean(), diff.std()
-        ax.scatter(mean, diff, s=14, color=COLORS[model], alpha=0.6, linewidths=0)
-        for value, style in ((bias, "-"), (bias - 1.96 * sd, "--"), (bias + 1.96 * sd, "--")):
-            ax.axhline(value, color="#52514e", lw=1, ls=style)
-        ax.axhline(0, color="#c3c2b7", lw=0.8)
-        ax.set(
-            title=f"{model}: bias {bias:.1f}, LoA ±{1.96 * sd:.1f}",
-            xlabel="Mean of predicted and true EF (%)",
-            ylabel="Predicted - true EF (%)",
-        )
-    for ax in axes:
-        ax.spines[["top", "right"]].set_visible(False)
-    fig.suptitle(f"CFA-2, ES at {label} (cross-validated predictions)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=200)
+        ax.scatter(mean, diff, s=14, color=COLORS[model], alpha=0.6, linewidths=0, label=model)
+        ax.axhline(bias, color=MUTED_COLOR, lw=1, label=f"Bias {bias:.1f}")
+        ax.axhline(bias - 1.96 * sd, color=MUTED_COLOR, lw=1, ls="--", label=f"LoA ±{1.96 * sd:.1f}")
+        ax.axhline(bias + 1.96 * sd, color=MUTED_COLOR, lw=1, ls="--")
+        ax.axhline(0, color=AXIS_COLOR, lw=0.8, label="No difference")
+        ax.set(xlabel="Mean of predicted and true EF (%)", ylabel="Predicted - true EF (%)")
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, borderaxespad=0.2)
+    fig.savefig(path)
     plt.close(fig)
 
 

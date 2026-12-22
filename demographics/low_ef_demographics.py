@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
-from apply_ef_calibration import LINKS_FILE, LOW_EF_LINKS_FILE, normalize_id  # noqa: E402
+from apply_ef_calibration import EF_COLOR, LINKS_FILE, LOW_COLOR, LOW_EF_LINKS_FILE, normalize_id  # noqa: E402
 from BSA import TRANSLATION_ID_COLUMNS, load_metadata_file  # noqa: E402
 from low_ef_groups import compare, describe, holm  # noqa: E402
 from main_statistics_df import load_demographics  # noqa: E402
@@ -58,7 +58,7 @@ OUTPUT_DIR = Path("df", "demographics", "low_ef")
 VARIABLES = {"age": "Age (years)", "weight_kg": "Weight (kg)", "height_cm": "Height (cm)"}
 OUTLIER_IQR = 3.0
 COHORTS = {"before": "Before removal", "after": "After removal", "removed": "Low EF (removed)"}
-COHORT_COLORS = {"before": SPRING["sky"], "after": SPRING["leaf"], "removed": SPRING["blossom"]}
+COHORT_COLORS = {"before": SPRING["sky"], "after": EF_COLOR, "removed": LOW_COLOR}
 SEXES = {"all": None, "men": 0, "women": 1}
 
 
@@ -377,6 +377,7 @@ def plot(table: pd.DataFrame, path: Path) -> None:
         pad = 0.1 * (high - low) if high > low else 1.0
         ax.set_ylim(low - pad, high + pad)
         ax.set_xticks([1.0, 4.4], ["Men", "Women"])
+        ax.set_xlabel("Sex")
         ax.set_ylabel(label)
     women_ax = axes[-1]
     for index, name in enumerate(COHORTS):
@@ -386,6 +387,7 @@ def plot(table: pd.DataFrame, path: Path) -> None:
         women_ax.text(index, share, f"{share:.1f}%", ha="center", va="bottom", fontsize=FONT_SIZE)
     women_ax.margins(y=0.15)
     women_ax.set_xticks(range(len(COHORTS)), ["Before", "After", "Removed"])
+    women_ax.set_xlabel("Cohort")
     women_ax.set_ylabel("Women (%)")
     for ax in axes:
         ax.grid(axis="y")

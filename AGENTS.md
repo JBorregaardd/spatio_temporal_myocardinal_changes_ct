@@ -238,23 +238,44 @@
 # Plot style
 
 Every figure in the repo follows one style, defined in `src/spatio_temporal_myocardinal_changes_ct/plot_style.py`
-(`demographics/low_ef_demographics.py` is an example):
+(`demographics/low_ef_demographics.py` and the scripts in `cfa/` are examples):
 
 * Call `apply_style()` once after the imports (scripts outside `src` first add `<repo>/src` to `sys.path`). Do not
-    override its background, font sizes or colours in the script.
+    override its background, font, font sizes, colours or crop in the script.
 * The background is always white, in the figure and in the saved file (no transparent or dark backgrounds).
 * No titles (`set_title`, `suptitle`): every figure gets a figure caption in the report. Say what a panel shows with
     its axis labels and legend instead. No panel letters (A, B, C) either: they come from the subfigures in LaTeX.
-* Axis labels, tick labels and legends must be large enough to read: use the style's sizes (`LABEL_SIZE`,
-    `TICK_SIZE`, `LEGEND_SIZE`) and at least `FONT_SIZE` for other text such as value labels and annotations. When a
-    figure gets wider, make the fonts larger rather than smaller.
+* Put comparable plots in one figure as subplots instead of saving plot after plot. Keep at most three or four panels
+    per row so the figure is not shrunk too much on the page.
+* Crop tightly: the style saves with `bbox_inches="tight"` and a small pad, and the panels are laid out with
+    `layout="constrained"` or `fig.tight_layout()`, so no space is wasted and the text stays large on the page.
+* The font is Helvetica (the style falls back to Arial, Liberation Sans or another sans-serif font where it is not
+    installed). Axis labels, tick labels and legends must be large enough to read: use the style's sizes
+    (`LABEL_SIZE`, `TICK_SIZE`, `LEGEND_SIZE`) and at least `FONT_SIZE` for other text such as value labels and
+    annotations. When a figure gets wider, make the fonts larger rather than smaller.
+* Label everything: both axes of every panel, with the unit (with shared axes, the outer panels), also a categorical
+    axis (e.g. "Sex") and every colour bar.
+* Say in a legend what every line, marker, band and fill means (groups, identity line, bias, limits of agreement,
+    means, thresholds). Legends have no frame; put them outside the panels when they would cover data
+    (`plt.subplots(..., layout="constrained")` with `fig.legend(..., loc="outside lower center")`; with square
+    panels (`ax.set_box_aspect(1)`) use `fig.tight_layout()` and then
+    `fig.legend(..., loc="upper center", bbox_to_anchor=(0.5, 0))`).
+* Use meaningful tick values: round numbers (multiples of 1, 2, 5 or 10), and multiples of 7 for days so weeks are
+    easy to see; set them (e.g. `ax.xaxis.set_major_locator(MultipleLocator(7))`) when matplotlib picks values such
+    as 8, 16, 24.
+* Choose a sensible axis range: matplotlib zooms in on small variation, so start at the natural bounds of the
+    quantity (e.g. 0-1 or 0-100%, or 0 for counts) unless the small differences are what matters.
+* Comparable subplots share their axis ranges (`sharex`/`sharey`, or `ax.sharey(other)`), so panels with counts of
+    1-5 and of 100 do not look alike.
+* Maximise the data-ink ratio (Tufte): no shadows, backgrounds, frames, top and right spines, 3D effects or colours
+    without a meaning; grid lines only light (the style's `GRID_COLOR`) and where they help reading values.
 * Colours come from the light spring palette `SPRING` (sky, blossom, leaf, lilac, daffodil, mint, apricot), taken in
     that order (`PALETTE`); with up to three groups, or in a scatter plot, use only the first three. Fill boxes, bars
     and areas with `light(color)`, outline them in the full colour, and keep text in `TEXT_COLOR`, not the group's
-    colour. A group keeps the same colour in every figure. Continuous colour maps (e.g. of the bullseye plots) keep
-    their own colours.
-* Legends have no frame; put them outside the panels when they would cover data
-    (`plt.subplots(..., layout="constrained")` with `fig.legend(..., loc="outside lower center")`).
+    colour. References (identity and zero lines, the true value) are grey (`MUTED_COLOR`). A group keeps the same
+    colour in every figure (e.g. low EF `LOW_COLOR` and normal EF `EF_COLOR` of `cfa/apply_ef_calibration.py`, the EF
+    models `COLORS` of `cfa/ef_calibration.py`). Continuous colour maps (e.g. of the bullseye plots) keep their own
+    colours.
 
 # Documentation
 
