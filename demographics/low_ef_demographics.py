@@ -43,8 +43,8 @@ from low_ef_groups import compare, describe, holm  # noqa: E402
 from main_statistics_df import load_demographics  # noqa: E402
 from pipeline import load_environment  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    ALL_COLOR,
     FONT_SIZE,
-    SPRING,
     TEXT_COLOR,
     apply_style,
     light,
@@ -58,7 +58,7 @@ OUTPUT_DIR = Path("df", "demographics", "low_ef")
 VARIABLES = {"age": "Age (years)", "weight_kg": "Weight (kg)", "height_cm": "Height (cm)"}
 OUTLIER_IQR = 3.0
 COHORTS = {"before": "Before removal", "after": "After removal", "removed": "Low EF (removed)"}
-COHORT_COLORS = {"before": SPRING["sky"], "after": EF_COLOR, "removed": LOW_COLOR}
+COHORT_COLORS = {"before": ALL_COLOR, "after": EF_COLOR, "removed": LOW_COLOR}
 SEXES = {"all": None, "men": 0, "women": 1}
 
 

@@ -44,7 +44,14 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from ef_calibration import EDV_FEATURES, RESULT_FOLDER, SCAN_PHASES_FILE, predict  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
-from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, MUTED_COLOR, SPRING, apply_style, light  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    FLAGGED_COLOR,
+    FONT_SIZE,
+    MUTED_COLOR,
+    NORMAL_COLOR,
+    apply_style,
+    light,
+)
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
 
 apply_style()
@@ -58,8 +65,8 @@ TERMS = [
 ]
 LINKS_FILE = Path("df", "CGPS1_CGPS10_links.csv")
 LOW_EF_LINKS_FILE = Path("df", "CGPS1_CGPS10_links_low_ef.csv")
-EF_COLOR = SPRING["leaf"]
-LOW_COLOR = SPRING["blossom"]
+EF_COLOR = NORMAL_COLOR
+LOW_COLOR = FLAGGED_COLOR
 BIN_WIDTH = 2.0
 
 

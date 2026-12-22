@@ -1,36 +1,71 @@
 """The shared plot style of the repository.
 
 Every figure has a white background, no title (the figure caption says what it shows), large axis labels, tick labels
-and legends in Helvetica (or the closest font installed, see ``FONTS``), is cropped tightly when saved and takes its
-colours from the light spring palette ``SPRING``. Call ``apply_style()`` once before making a figure; scripts outside
-``src`` first add ``<repo>/src`` to ``sys.path``.
+and legends in Helvetica (or the closest font installed, see ``FONTS``), is cropped tightly when saved and takes all
+its colours from this module, so the figures of the thesis look like one set:
 
-The palette order was checked with the colour checks of the dataviz skill (OKLab ΔE ×100 under simulated protan and
-deutan vision, Machado 2009): every adjacent pair is at least 8.6 apart for colour-blind readers and 19.2 for
-others, and the first three colours also pass when all pairs are compared, so a figure with up to three groups (or a
-scatter plot) should use ``PALETTE[:3]``. The colours are light, so most stay below 3:1 contrast to white: give marks a
-direct label, a legend entry or an outline in the full colour, and fill areas with ``light(color)``.
+* ``PALETTE``: six categorical hues (``HUES``: blue, vermilion, ochre, teal, plum, green), taken in this order.
+* Colours with a fixed meaning: ``NORMAL_COLOR`` (blue) for the group a figure compares with (normal EF, no LVH, kept
+  scans, the cohort after removal), ``FLAGGED_COLOR`` (vermilion) for the group it singles out (low EF, LVH, excluded
+  scans, removed subjects) and ``ALL_COLOR`` (grey) for the whole cohort before such a split.
+* Neutrals: ``TEXT_COLOR`` for text, ``MUTED_COLOR`` for references (identity and zero lines, the true value),
+  ``AXIS_COLOR`` and ``GRID_COLOR`` for the axes, ``MISSING_COLOR`` for cells without data.
+* Colour maps from the same blue and vermilion: ``DIVERGING_CMAP`` (blue - light grey - vermilion) for signed changes
+  and differences, ``SEQUENTIAL_CMAP`` (white - blue) for magnitudes.
+
+Call ``apply_style()`` once before making a figure; scripts outside ``src`` first add ``<repo>/src`` to ``sys.path``.
+
+The hues were chosen in OKLCH at a similar weight (lightness 0.52-0.74, chroma 0.10-0.15), dark enough for thin lines
+on white paper, and checked with the colour checks of the dataviz skill (OKLab ΔE ×100 under simulated protan and
+deutan vision, Machado 2009): every adjacent pair is at least 12.6 apart for colour-blind readers and 17.3 for others,
+and the first three also pass when all pairs are compared, also against the grey references, so a figure with up to
+three groups (or a scatter plot) should use ``PALETTE[:3]``. Only ochre is below 3:1 contrast to white: give its marks
+a legend entry or an outline. The colour maps are interpolated in OKLab; both arms of ``DIVERGING_CMAP`` have the same
+lightness at the same distance from zero, so a change of +x% and -x% look equally strong.
 """
 
 import matplotlib as mpl
 from matplotlib import cycler, font_manager
-from matplotlib.colors import to_hex, to_rgb
+from matplotlib.colors import LinearSegmentedColormap, to_hex, to_rgb
 
-SPRING = {
-    "sky": "#4a9fd8",
-    "blossom": "#e0789a",
-    "leaf": "#6daf4b",
-    "lilac": "#9b7fd1",
-    "daffodil": "#d9a521",
-    "mint": "#3fb59a",
-    "apricot": "#ee9055",
+HUES = {
+    "blue": "#2d6bab",
+    "vermilion": "#d05f43",
+    "ochre": "#d3a329",
+    "teal": "#34a08e",
+    "plum": "#864a81",
+    "green": "#5a9147",
 }
-PALETTE = list(SPRING.values())
+PALETTE = list(HUES.values())
 BACKGROUND = "#ffffff"
 TEXT_COLOR = "#191919"
 MUTED_COLOR = "#666666"
 AXIS_COLOR = "#bbbbbb"
 GRID_COLOR = "#eeeeee"
+MISSING_COLOR = "#c8c8c8"
+NORMAL_COLOR = HUES["blue"]
+FLAGGED_COLOR = HUES["vermilion"]
+ALL_COLOR = MUTED_COLOR
+DIVERGING_COLORS = [
+    "#193d6b",
+    "#285990",
+    "#3876b7",
+    "#6495ca",
+    "#8fb5dc",
+    "#c2d5e9",
+    "#f5f5f5",
+    "#eacbc1",
+    "#dca18f",
+    "#cb7863",
+    "#b84c37",
+    "#923427",
+    "#6d1c19",
+]
+SEQUENTIAL_COLORS = ["#f4f9fe", "#d8e7f5", "#bbd4ed", "#99bcdf", "#6c99c9", "#3e77b3", "#265992", "#1b406d", "#11284b"]
+DIVERGING_CMAP = LinearSegmentedColormap.from_list("style_diverging", DIVERGING_COLORS).with_extremes(bad=MISSING_COLOR)
+SEQUENTIAL_CMAP = LinearSegmentedColormap.from_list("style_sequential", SEQUENTIAL_COLORS).with_extremes(
+    bad=MISSING_COLOR
+)
 FONT_SIZE = 12
 LABEL_SIZE = 14
 TICK_SIZE = 12
@@ -62,6 +97,7 @@ STYLE = {
     "axes.spines.right": False,
     "axes.axisbelow": True,
     "axes.prop_cycle": cycler(color=PALETTE),
+    "image.cmap": SEQUENTIAL_CMAP.name,
     "xtick.labelsize": TICK_SIZE,
     "ytick.labelsize": TICK_SIZE,
     "xtick.color": AXIS_COLOR,
@@ -86,16 +122,20 @@ def apply_style() -> None:
     """Set the repository's plot style (``STYLE``) for every figure made after the call.
 
     The font family is the list of installed ``FONTS``, so a character missing from Helvetica (e.g. an arrow) is taken
-    from the next font that has it.
+    from the next font that has it. ``DIVERGING_CMAP`` and ``SEQUENTIAL_CMAP`` are registered under their names, and an
+    image without a colour map gets ``SEQUENTIAL_CMAP``.
     """
+    for cmap in (DIVERGING_CMAP, SEQUENTIAL_CMAP):
+        if cmap.name not in mpl.colormaps:
+            mpl.colormaps.register(cmap)
     mpl.rcParams.update(STYLE | {"font.family": installed_fonts()})
 
 
-def light(color: str, amount: float = 0.55) -> str:
+def light(color: str, amount: float = 0.6) -> str:
     """A lighter tint of a colour, mixed with white, for filled areas such as boxes and bars.
 
     Args:
-        color: Any matplotlib colour, e.g. a value of ``SPRING``.
+        color: Any matplotlib colour, e.g. a value of ``PALETTE``.
         amount: Share of white, from 0 (the colour itself) to 1 (white).
 
     Returns:

@@ -269,13 +269,38 @@ Every figure in the repo follows one style, defined in `src/spatio_temporal_myoc
     1-5 and of 100 do not look alike.
 * Maximise the data-ink ratio (Tufte): no shadows, backgrounds, frames, top and right spines, 3D effects or colours
     without a meaning; grid lines only light (the style's `GRID_COLOR`) and where they help reading values.
-* Colours come from the light spring palette `SPRING` (sky, blossom, leaf, lilac, daffodil, mint, apricot), taken in
-    that order (`PALETTE`); with up to three groups, or in a scatter plot, use only the first three. Fill boxes, bars
-    and areas with `light(color)`, outline them in the full colour, and keep text in `TEXT_COLOR`, not the group's
-    colour. References (identity and zero lines, the true value) are grey (`MUTED_COLOR`). A group keeps the same
-    colour in every figure (e.g. low EF `LOW_COLOR` and normal EF `EF_COLOR` of `cfa/apply_ef_calibration.py`, the EF
-    models `COLORS` of `cfa/ef_calibration.py`). Continuous colour maps (e.g. of the bullseye plots) keep their own
-    colours.
+
+## Colours
+
+The colours are what makes the figures of the thesis look like one set, so every colour comes from `plot_style.py`:
+never a hex value, a named colour (`"red"`, `"tab:blue"`, `"k"`) or a matplotlib colour map in a script.
+
+* Groups take `PALETTE`: the six hues of `HUES` (blue, vermilion, ochre, teal, plum, green) in that order, without
+    skipping or reordering one. With up to three groups, or in a scatter plot, use only the first three. More than six
+    groups do not fit: combine the small ones into "Other" or split the figure into panels.
+* A colour means the same thing in every figure:
+    * `NORMAL_COLOR` (blue): the group a figure compares with: normal EF, no LVH, kept scans, the cohort after removal.
+    * `FLAGGED_COLOR` (vermilion): the group it singles out: low EF, LVH, excluded scans, removed subjects.
+    * `ALL_COLOR` (grey): the whole cohort before it is split.
+    * Other families of groups define their colours once and the other scripts import them (low EF `LOW_COLOR` and
+        normal EF `EF_COLOR` of `cfa/apply_ef_calibration.py`, the EF models `COLORS` of `cfa/ef_calibration.py`,
+        where our `volumes_plus` model is blue and the paper's formula vermilion).
+* Use as few colours as a figure needs: a single series is blue (`PALETTE[0]`), not one colour per bar; groups that
+    are split into panels need no colours of their own; ordered groups (e.g. ES steps, FWHM values) are shades of one
+    hue, `SEQUENTIAL_CMAP(np.linspace(0.4, 0.95, n))`, not different hues.
+* Fill boxes, bars and areas with `light(color)` and outline them in the full colour; lines and points are drawn in
+    the full colour. Text stays in `TEXT_COLOR`, not in the group's colour.
+* References (identity and zero lines, the true value, a threshold that is not a group) are grey (`MUTED_COLOR`), and
+    cells or segments without data are `MISSING_COLOR`.
+* Continuous values use the style's colour maps, made from the same blue and vermilion: signed changes and differences
+    `DIVERGING_CMAP` (blue below zero, vermilion above, limits symmetric around zero, `Normalize(-vmax, vmax)`), and
+    magnitudes such as thickness, distances or shares `SEQUENTIAL_CMAP` (white to blue). No rainbow maps (`jet`,
+    `viridis`) and no `Blues`, `Reds` or `RdBu_r`. CT images stay `gray`.
+* Figures made in R use the same hex values, copied from `plot_style.py` (`HUES`, `MUTED_COLOR`, and
+    `colorRampPalette(DIVERGING_COLORS)` or `colorRampPalette(SEQUENTIAL_COLORS)` for the maps).
+* When a colour is added or changed, check it for colour-blind readers before using it (adjacent pairs of `PALETTE`
+    and all pairs of `PALETTE[:3]`, e.g. with the `validate_palette` script of the dataviz skill) and update the
+    numbers in the docstring of `plot_style.py`.
 
 # Documentation
 

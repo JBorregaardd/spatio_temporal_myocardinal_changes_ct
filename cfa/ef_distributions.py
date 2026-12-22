@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from ef_calibration import COLORS, RESULT_FOLDER  # noqa: E402
 from pipeline import load_environment  # noqa: E402
-from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, MUTED_COLOR, apply_style  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import FONT_SIZE, MUTED_COLOR, apply_style, light  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
 
 apply_style()
@@ -138,15 +138,14 @@ def plot(predictions: pd.DataFrame, stats: pd.DataFrame, path: Path) -> None:
     fig, axes = plt.subplots(len(MODELS), 1, figsize=(8.0, 8.4), sharex=True, sharey=True)
     for ax, (column, model) in zip(axes, MODELS.items()):
         row, color = stats.loc[column], COLORS[model]
-        ax.stairs(counts["ef_true"], bins, fill=True, color=TRUE_COLOR, alpha=0.18, linewidth=0)
-        ax.stairs(counts[column], bins, fill=True, color=color, alpha=0.4, linewidth=0)
+        ax.stairs(counts[column], bins, fill=True, color=light(color), linewidth=0)
         ax.stairs(counts[column], bins, color=color, linewidth=1.5)
         ax.stairs(counts["ef_true"], bins, color=TRUE_COLOR, linewidth=1.3)
         ax.axvline(true["mean"], color=TRUE_COLOR, linewidth=1.1, linestyle="--")
         ax.axvline(row["mean"], color=color, linewidth=1.5)
         handles = [
-            Patch(facecolor=to_rgba(TRUE_COLOR, 0.18), edgecolor=TRUE_COLOR, linewidth=1.3),
-            Patch(facecolor=to_rgba(color, 0.4), edgecolor=color, linewidth=1.5),
+            Patch(facecolor="none", edgecolor=TRUE_COLOR, linewidth=1.3),
+            Patch(facecolor=light(color), edgecolor=color, linewidth=1.5),
             (
                 Line2D([], [], color=TRUE_COLOR, linewidth=1.1, linestyle="--"),
                 Line2D([], [], color=color, linewidth=1.5),

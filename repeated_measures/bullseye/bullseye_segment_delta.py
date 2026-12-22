@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.cm import ScalarMappable  # noqa: E402
-from matplotlib.colors import Normalize  # noqa: E402
+from matplotlib.colors import Colormap, Normalize  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
@@ -121,7 +121,7 @@ def group_changes(changes: pd.DataFrame) -> pd.DataFrame:
 
 
 def draw_bullseye(
-    ax: plt.Axes, values: np.ndarray, norm: Normalize, cmap: str, title: str, label_format: str = "{:+.1f}%"
+    ax: plt.Axes, values: np.ndarray, norm: Normalize, cmap: str | Colormap, title: str, label_format: str = "{:+.1f}%"
 ) -> None:
     """Draw an AHA 17-segment bullseye of segments 1-16 on a polar axis, with the apex (segment 17) greyed out.
 
@@ -131,7 +131,7 @@ def draw_bullseye(
         ax: Polar axis to draw on.
         values: Changes in % of segments 1-16, in segment order; missing values are drawn white.
         norm: Colour normalisation shared by all bullseyes.
-        cmap: Name of the colormap.
+        cmap: The colour map or its name.
         title: Title of the axis.
         label_format: Format of the value written in each segment.
     """

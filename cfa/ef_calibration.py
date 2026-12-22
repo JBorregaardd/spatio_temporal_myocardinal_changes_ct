@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import load_environment  # noqa: E402
-from spatio_temporal_myocardinal_changes_ct.plot_style import AXIS_COLOR, MUTED_COLOR, SPRING, apply_style  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import AXIS_COLOR, HUES, MUTED_COLOR, apply_style  # noqa: E402
 from volume import MID_DIASTOLIC_EF_INTERCEPT, MID_DIASTOLIC_EF_SLOPE  # noqa: E402
 from volume_curves import CURVES_FILE, OUTPUT_FOLDER, PATIENTS_FILE  # noqa: E402
 
@@ -72,12 +72,12 @@ TIMINGS = ("own", "percent")
 MODELS = ("uncorrected", "paper", "linear", "linear_phase", "volumes", "volumes_plus")
 EDV_FEATURES = ("v_best_ml", "best_phase_pct", "lvm_best_ml")
 COLORS = {
-    "uncorrected": SPRING["lilac"],
-    "paper": SPRING["sky"],
-    "linear": SPRING["blossom"],
-    "linear_phase": SPRING["leaf"],
-    "volumes": SPRING["daffodil"],
-    "volumes_plus": SPRING["mint"],
+    "volumes_plus": HUES["blue"],
+    "paper": HUES["vermilion"],
+    "uncorrected": HUES["ochre"],
+    "linear": HUES["teal"],
+    "linear_phase": HUES["plum"],
+    "volumes": HUES["green"],
 }
 
 

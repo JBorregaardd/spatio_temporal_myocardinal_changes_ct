@@ -45,7 +45,7 @@ from low_ef_groups import GROUPS  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import SEX_TITLES  # noqa: E402
-from spatio_temporal_myocardinal_changes_ct.plot_style import apply_style  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import DIVERGING_CMAP, SEQUENTIAL_CMAP, apply_style  # noqa: E402
 from volume_curves import OUTPUT_FOLDER  # noqa: E402
 
 apply_style()
@@ -56,8 +56,8 @@ STATISTICS = {
     "max_thickness": "maximum",
 }
 PANELS = [("female", "normal"), ("female", "low"), ("male", "normal"), ("male", "low")]
-MEAN_CMAP = "Blues"
-DIFFERENCE_CMAP = "RdBu_r"
+MEAN_CMAP = SEQUENTIAL_CMAP
+DIFFERENCE_CMAP = DIVERGING_CMAP
 
 
 def segment_table(ef_path: Path, segments_path: Path, statistic: str) -> pd.DataFrame:
