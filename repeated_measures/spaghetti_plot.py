@@ -29,6 +29,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from main_all_df import ROW_LABELS, SEX_CODES  # noqa: E402
 from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
@@ -281,7 +282,7 @@ if __name__ == "__main__":
 
     lvh_path = Path(args.lvh) if args.lvh else Path(root) / LVH_FOLDER / LVH_FILE
     if not lvh_path.is_file():
-        raise SystemExit(f"LVH classes not found: {lvh_path}\nRun repeated_measures/lvh_classifier.py first.")
+        raise SystemExit(f"LVH classes not found: {lvh_path}\nRun LVH/lvh_classifier.py first.")
     data = add_lvh(data, read_ids(lvh_path, ["patient_id"]))
     missing_lvh = data.loc[data["LVH"].isna(), "subject"].nunique()
     if missing_lvh:

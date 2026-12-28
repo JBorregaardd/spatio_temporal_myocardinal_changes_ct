@@ -31,6 +31,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from main_all_df import SEX_CODES  # noqa: E402
 from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402

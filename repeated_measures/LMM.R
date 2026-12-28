@@ -3,15 +3,16 @@
 # for the subjects scanned in CGPS1 (baseline) and CGPS10 (10-year follow-up):
 #     value ~ time * LVH * sex + age_c + (1 | subject)
 # time is 0 at CGPS1 and 1 at CGPS10, LVH is the hypertrophy class of the subject's CGPS1 scan
-# (df/repeated_measures/CGPS1_LVH.csv, made by lvh_classifier.py), sex is from CGPS1 (else CGPS10) and age_c is the CGPS1
-# age centred on its mean. The random intercept models that the two scans of a subject are correlated. The time terms
-# answer: does the measurement change (time), does the change differ between LVH and no LVH (time:LVH) and does that
-# difference differ between women and men (time:LVH:sex).
+# (df/repeated_measures/CGPS1_LVH.csv, made by LVH/lvh_classifier.py from the LV mass index), sex is from CGPS1
+# (else CGPS10) and age_c is the CGPS1 age centred on its mean. The random intercept models that the two scans of a
+# subject are correlated. The time terms answer: does the measurement change (time), does the change differ between
+# LVH and no LVH (time:LVH) and does that difference differ between women and men (time:LVH:sex).
 # Linked subjects with a value at only one examination are kept, as the LMM can use them (missing at random). With
 # --dropouts the CGPS1 subjects not in the links table are added with their baseline value only.
 # As a sensitivity analysis the subjects with both values are also fitted with an ANCOVA:
-# CGPS10 ~ CGPS1 + LVH * sex + age_c. As LVH is defined from the CGPS1 thickness, the change in thickness is affected by
-# regression to the mean, and the LMM (change scores) and the ANCOVA can disagree (Lord's paradox).
+# CGPS10 ~ CGPS1 + LVH * sex + age_c. As LVH is defined from the CGPS1 LV mass index, the change in the mass (and in
+# measurements correlated with it, such as the thickness) is affected by regression to the mean, and the LMM (change
+# scores) and the ANCOVA can disagree (Lord's paradox).
 # The values are read from output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv of each dataset and the
 # subjects are linked by df/CGPS1_CGPS10_links.csv. The tables are saved in df/repeated_measures/LMM_<measurement>_*.csv
 # and the figures in reports/figures/repeated_measures/LMM_<measurement>_*.png, in the style of
@@ -240,7 +241,7 @@ if (sys.nframe() == 0) {
     stop(sprintf("Links table not found: %s\nRun comparative_analysis/compare.py first.", links_path))
   }
   if (!file.exists(lvh_path)) {
-    stop(sprintf("LVH classes not found: %s\nRun repeated_measures/lvh_classifier.py first.", lvh_path))
+    stop(sprintf("LVH classes not found: %s\nRun LVH/lvh_classifier.py first.", lvh_path))
   }
   links <- read.csv(links_path, colClasses = c(CGPS1 = "character", CGPS10 = "character"))
   lvh <- read.csv(lvh_path, colClasses = c(patient_id = "character", LVH = "character"))

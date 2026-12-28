@@ -28,6 +28,7 @@ ROW_LABELS = {
     "lvm_volume_ml": "LV myocardial volume (mL)",
     "lv_blood_pool_volume_ml": "LV blood pool volume (mL)",
     "lvm_g": "Mass (g)",
+    "lvm_index_g_m2": "LV mass index (g/m^2)",
     "LVDVI": "LVDVI (mL/m^2)",
     "lv_esv_ml": "LV end-systolic volume (mL)",
     "ejection_fraction": "LV ejection fraction (%)",

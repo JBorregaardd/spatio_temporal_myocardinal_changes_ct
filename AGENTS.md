@@ -104,8 +104,10 @@
     R-R percentages is run with `uv run repeated_measures/rr_ttest.py`, saved in
     `df/repeated_measures/rr_ttest.csv`) and each dataset's
     `output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv` (from `main_statistics_df.py`). The lines are
-    coloured by `df/repeated_measures/CGPS1_LVH.csv` (with the mean and 95% CI of each LVH class on top), made with `uv run repeated_measures/lvh_classifier.py
-    --threshold-mm 15` (LVH when the CGPS1 `lvm_average_thickness_mm` is above the threshold). The change
+    coloured by `df/repeated_measures/CGPS1_LVH.csv` (with the mean and 95% CI of each LVH class on top), made with `uv run LVH/lvh_classifier.py
+    --threshold-men 115 --threshold-women 95` (LVH when the CGPS1 LV mass index `lvm_index_g_m2`, `lvm_g / bsa_m2` in
+    g/m², which `main_statistics_df.py` adds to the patient summary, is above the threshold of the patient's sex;
+    defaults from ASE/EACVI 2015). The change
     (CGPS10 - CGPS1) of every patient summary feature is computed with `uv run repeated_measures/deltas.py`, saved
     in `df/repeated_measures/deltas.csv` (together with the CGPS1 and CGPS10 values). The correlation matrices of the
     CGPS1 values, the CGPS10 values and the deltas of the linked subjects are made in one run in R with

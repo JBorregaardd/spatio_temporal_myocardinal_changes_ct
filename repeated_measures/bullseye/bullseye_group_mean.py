@@ -38,6 +38,7 @@ from matplotlib.colors import Normalize  # noqa: E402
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from bullseye_mesh_delta import CMAP, FIGURE_FOLDER, draw_image, load_polar, polar_image  # noqa: E402
 from bullseye_quarter_distribution import PERCENTILES, QUARTERS, draw_quarters  # noqa: E402

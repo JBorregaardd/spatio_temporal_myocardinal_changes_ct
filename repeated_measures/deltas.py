@@ -19,6 +19,7 @@ import pandas as pd
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from lvh_classifier import LVH_FOLDER  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment  # noqa: E402
@@ -35,6 +36,7 @@ FEATURES = [
     "SLR",
     "lvm_volume_ml",
     "lvm_g",
+    "lvm_index_g_m2",
     "lv_blood_pool_volume_ml",
     "Sphericity_index",
     "LVDVI",

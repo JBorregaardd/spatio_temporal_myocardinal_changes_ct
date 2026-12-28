@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from bullseye_group_mean import group_title, in_group, subject_classes  # noqa: E402
 from bullseye_mesh_delta import FIGURE_FOLDER, load_polar  # noqa: E402

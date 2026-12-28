@@ -2,13 +2,15 @@
 # This script creates two csv files with statistics per segment and per patient, from the outputs of the LVM thickness pipeline.
 # It reads the run folder <output>/<dataset>_<aorta-exclusion-mm> written by main_pipeline.py and saves the results to CSV files in
 # <run folder>/statistics. Thickness and segment volumes come from the run folder, and the LV myocardial volume and mass, the LV blood pool
-# volume and the sphericity index from the TotalSegmentator heart segmentation. Height, weight and BSA come from the metadata file via BSA.py.
+# volume and the sphericity index from the TotalSegmentator heart segmentation. Height, weight and BSA come from the metadata file via BSA.py,
+# and the LV mass and blood pool volume are indexed to the BSA (lvm_index_g_m2 = lvm_g / bsa_m2 in g/m^2, LVDVI in mL/m^2).
 # For CGPS10, set ES_SEGMENTATION_FOLDER to get the end-systolic LV volume and the ejection fraction; patients without an ES segmentation
 # (and CGPS1, which has no ES scans) get NaN. The "ED" scans are mid-diastolic (~75% R-R), so ejection_fraction_mid_diastolic is the raw
 # LVEF(75_35) and ejection_fraction is converted to end-diastole with LVEF = 0.782 * LVEF(75_35) + 20.76.
 # By default the existing tables are updated: patients already in both CSVs are kept and only the missing ones are measured, plus those
 # whose done.json is newer than the tables (pipeline rerun) and those without an ESV for whom an ES segmentation now exists. Patients
-# whose folder is no longer finished are dropped, and the demographics, LVDVI and SLVDVI are taken again for all. --overwrite measures all.
+# whose folder is no longer finished are dropped, and the demographics, LV mass index, LVDVI and SLVDVI are taken again for all, so tables
+# from before a new derived column are updated without measuring again. --overwrite measures all.
 # e.g. uv run measurements/main_statistics_df.py --dataset CGPS10 --aorta-exclusion-mm 0
 #      uv run measurements/main_statistics_df.py --dataset CGPS10 --overwrite
 #################################################################################################################################################
@@ -72,6 +74,7 @@ PATIENT_FIELDS = [
     "SLR",
     "lvm_volume_ml",
     "lvm_g",
+    "lvm_index_g_m2",
     "lv_blood_pool_volume_ml",
     "Sphericity_index",
     "LVDVI",
@@ -80,7 +83,7 @@ PATIENT_FIELDS = [
     "ejection_fraction",
 ]
 
-DERIVED_PATIENT_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2", "LVDVI"]
+DERIVED_PATIENT_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2", "lvm_index_g_m2", "LVDVI"]
 DERIVED_SEGMENT_FIELDS = ["BSA", "SLVDVI"]
 SEGMENT_CSV = "statistics_thickness_per_segment.csv"
 PATIENT_CSV = "statistics_patient_summary.csv"
@@ -88,6 +91,9 @@ PATIENT_CSV = "statistics_patient_summary.csv"
 
 def load_previous_tables(statistics_folder: str) -> tuple[pd.DataFrame, pd.DataFrame, float] | None:
     """The per-segment and per-patient tables of an earlier run, without the derived columns.
+
+    Only the measured columns have to be in the tables: the derived ones are computed again, so a table from before a
+    derived column was added is still used.
 
     Args:
         statistics_folder: The run's ``statistics`` folder.
@@ -106,13 +112,15 @@ def load_previous_tables(statistics_folder: str) -> tuple[pd.DataFrame, pd.DataF
     except (OSError, ValueError, pd.errors.ParserError) as error:
         print(f"Could not read the existing tables, measuring all patients: {error}")
         return None
-    if any(field not in patients.columns for field in PATIENT_FIELDS) or any(
-        field not in segments.columns for field in SEGMENT_FIELDS
+    measured_patient_fields = [field for field in PATIENT_FIELDS if field not in DERIVED_PATIENT_FIELDS]
+    measured_segment_fields = [field for field in SEGMENT_FIELDS if field not in DERIVED_SEGMENT_FIELDS]
+    if any(field not in patients.columns for field in measured_patient_fields) or any(
+        field not in segments.columns for field in measured_segment_fields
     ):
         print("Existing tables lack columns of this version, measuring all patients.")
         return None
-    segments = segments.drop(columns=DERIVED_SEGMENT_FIELDS)
-    patients = patients.drop(columns=DERIVED_PATIENT_FIELDS)
+    segments = segments.drop(columns=DERIVED_SEGMENT_FIELDS, errors="ignore")
+    patients = patients.drop(columns=DERIVED_PATIENT_FIELDS, errors="ignore")
     return segments, patients, min(os.path.getmtime(segment_csv), os.path.getmtime(patient_csv))
 
 
@@ -390,6 +398,7 @@ if __name__ == "__main__":
     else:
         demographics = load_demographics(args.dataset)
     patients = patients.merge(demographics, on="patient_id", how="left")
+    patients["lvm_index_g_m2"] = patients["lvm_g"] / patients["bsa_m2"].astype(float)
     patients["LVDVI"] = patients["lv_blood_pool_volume_ml"] / patients["bsa_m2"].astype(float)
 
     segments = segments.merge(patients[["patient_id", "bsa_m2"]].rename(columns={"bsa_m2": "BSA"}), on="patient_id")

@@ -19,6 +19,7 @@ from scipy import stats
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from lvh_classifier import LVH_FOLDER  # noqa: E402
 from pipeline import load_environment  # noqa: E402
