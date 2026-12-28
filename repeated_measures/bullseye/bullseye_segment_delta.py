@@ -6,7 +6,7 @@
 # the wall thickness elsewhere in the analysis.
 # The per-segment thickness is read from <run folder>/statistics/statistics_thickness_per_segment.csv and the sex from
 # <run folder>/statistics/statistics_patient_summary.csv of each dataset, so run main_statistics_df.py for both datasets first.
-# The LVH class of each subject's CGPS1 scan is read from <PROJECT_ROOT>/df/repeated_measures/CGPS1_LVH.csv, made by lvh_classifier.py.
+# The LVH class of each subject's CGPS10 scan is read from <PROJECT_ROOT>/df/repeated_measures/CGPS10_LVH.csv, made by LVH/lvh_classifier.py.
 # The runs with 0 mm aortic exclusion are used, e.g. output/CGPS10_0mm. The subjects are linked by <PROJECT_ROOT>/df/CGPS1_CGPS10_links.csv,
 # made by comparative_analysis/compare.py.
 # The figure and the table of the group changes per segment are saved in <PROJECT_ROOT>/reports/figures/repeated_measures.
@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from main_all_df import SEX_CODES  # noqa: E402
-from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
+from lvh_classifier import LVH_DATASET, LVH_FILE, LVH_FOLDER  # noqa: E402
 from pipeline import load_environment, run_output_dir  # noqa: E402
 from spaghetti_plot import DATASETS, LINKS_FILE, OUTPUT_FOLDER, PATIENT_SUMMARY, SEX_TITLES, read_ids  # noqa: E402
 
@@ -62,11 +62,11 @@ def segment_changes(
             ``median_thickness``.
         summaries: Dataset name to its patient summary, with ``patient_id`` and ``sex``.
         links: One row per subject with the patient ids in the columns ``CGPS1`` and ``CGPS10``.
-        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
+        lvh: One row per CGPS10 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
         One row per subject and segment present at both examinations with ``CGPS1``, ``CGPS10`` (the ids), ``sex``
-        (0 = man, 1 = woman; from CGPS1, else CGPS10), ``LVH`` (of the CGPS1 scan), ``segment`` and ``change_pct``
+        (0 = man, 1 = woman; from CGPS1, else CGPS10), ``LVH`` (of the CGPS10 scan), ``segment`` and ``change_pct``
         (100 * (CGPS10 - CGPS1) / CGPS1).
     """
     table = links[list(DATASETS)].drop_duplicates()
@@ -85,7 +85,7 @@ def segment_changes(
         sex = sex.fillna(table[dataset].map(codes).astype("Float64"))
     table["sex"] = sex
     classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
-    table["LVH"] = table["CGPS1"].map(classes).astype("boolean")
+    table["LVH"] = table[LVH_DATASET].map(classes).astype("boolean")
 
     table["change_pct"] = 100 * (table["CGPS10_value"] - table["CGPS1_value"]) / table["CGPS1_value"]
     columns = [*DATASETS, "sex", "LVH", "segment", "change_pct"]

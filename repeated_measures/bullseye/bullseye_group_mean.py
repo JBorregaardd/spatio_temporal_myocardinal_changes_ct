@@ -1,6 +1,6 @@
 #################################################################################################################################################
 # This script makes the group maps of the change in LV wall thickness from baseline to 10-year follow-up: the mean and the median over
-# the subjects of each group, for women and men with and without LVH (the LVH class of the CGPS1 scan), as bullseye plots. No smoothing
+# the subjects of each group, for women and men with and without LVH (the LVH class of the CGPS10 scan), as bullseye plots. No smoothing
 # is added; each subject's map is already smoothed on the mesh.
 # Two figures with the same layout (top row mean, bottom row median, one column per group), each on its own colour scale:
 #   1. the mesh method, in %: each subject's relative change, 100 * (CGPS10 - CGPS1) / CGPS1, after Gaussian smoothing on the mesh
@@ -12,7 +12,7 @@
 # A cell or quarter with data in less than --coverage (default 50%) of the group's subjects is grey. The mesh method underestimates
 # thickening in the basal septum (diagnose_segment_bias.py), so trust the quarter method where the two differ there.
 # It needs bullseye_smooth_delta.py --all --fwhm-mm <F> and bullseye_quarter_distribution.py --all to have run, the LVH classes in
-# <PROJECT_ROOT>/df/repeated_measures/CGPS1_LVH.csv (lvh_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
+# <PROJECT_ROOT>/df/repeated_measures/CGPS10_LVH.csv (LVH/lvh_classifier.py) and each dataset's statistics_patient_summary.csv (sex).
 # The figures, the quarter group table, the group maps (npz) and the number of subjects per group are saved in
 # <PROJECT_ROOT>/reports/figures/repeated_measures/bullseye.
 # e.g. uv run repeated_measures/bullseye/bullseye_group_mean.py --fwhm-mm 10 --coverage 0.5 --percentile 50 --workers 8
@@ -46,7 +46,7 @@ from bullseye_quarter_distribution import RUN_NAME as QUARTER_RUN_NAME  # noqa: 
 from bullseye_quarter_distribution import TABLE_FILE as QUARTER_TABLE  # noqa: E402
 from bullseye_segment_delta import LVH_TITLES, PANELS  # noqa: E402
 from bullseye_smooth_delta import polar_name  # noqa: E402
-from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
+from lvh_classifier import LVH_DATASET, LVH_FILE, LVH_FOLDER  # noqa: E402
 from main_all_df import SEX_CODES  # noqa: E402
 from mesh_delta import (  # noqa: E402
     AORTA_EXCLUSION_MM,
@@ -74,10 +74,10 @@ def subject_classes(pairs: pd.DataFrame, summaries: dict[str, pd.DataFrame], lvh
     Args:
         pairs: One row per subject with the ids in ``CGPS1`` and ``CGPS10``.
         summaries: Dataset name to its patient summary, with ``patient_id`` and ``sex``.
-        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
+        lvh: One row per CGPS10 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
-        ``pairs`` with ``sex`` (0 = man, 1 = woman; from CGPS1, else CGPS10) and ``LVH`` (of the CGPS1 scan).
+        ``pairs`` with ``sex`` (0 = man, 1 = woman; from CGPS1, else CGPS10) and ``LVH`` (of the CGPS10 scan).
     """
     table = pairs[list(DATASETS)].drop_duplicates().reset_index(drop=True)
     sex = pd.Series(pd.NA, index=table.index, dtype="Float64")
@@ -86,7 +86,7 @@ def subject_classes(pairs: pd.DataFrame, summaries: dict[str, pd.DataFrame], lvh
         sex = sex.fillna(table[dataset].map(codes).astype("Float64"))
     table["sex"] = sex
     classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
-    table["LVH"] = table["CGPS1"].map(classes).astype("boolean")
+    table["LVH"] = table[LVH_DATASET].map(classes).astype("boolean")
     return table
 
 

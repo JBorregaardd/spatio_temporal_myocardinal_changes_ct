@@ -24,7 +24,7 @@ def test_segment_and_group_changes() -> None:
         "CGPS1": pd.DataFrame({"patient_id": ["01", "02", "03"], "sex": [1, np.nan, 0]}),
         "CGPS10": pd.DataFrame({"patient_id": ["11", "12"], "sex": [1, 0]}),
     }
-    lvh = pd.DataFrame({"patient_id": ["01", "02", "03"], "LVH": [True, False, True]})
+    lvh = pd.DataFrame({"patient_id": ["11", "12", "13", "01"], "LVH": [True, False, True, False]})
 
     changes = segment_changes(segments, summaries, links, lvh)
     assert len(changes) == 2 * len(SEGMENTS)

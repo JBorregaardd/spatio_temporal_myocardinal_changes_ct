@@ -2,22 +2,24 @@
 # This script fits a linear mixed model (LMM) of one patient summary measurement, by default lvm_average_thickness_mm,
 # for the subjects scanned in CGPS1 (baseline) and CGPS10 (10-year follow-up):
 #     value ~ time * LVH * sex + age_c + (1 | subject)
-# time is 0 at CGPS1 and 1 at CGPS10, LVH is the hypertrophy class of the subject's CGPS1 scan
-# (df/repeated_measures/CGPS1_LVH.csv, made by LVH/lvh_classifier.py from the LV mass index), sex is from CGPS1
+# time is 0 at CGPS1 and 1 at CGPS10, LVH is the hypertrophy class of the subject's CGPS10 scan
+# (df/repeated_measures/CGPS10_LVH.csv, made by LVH/lvh_classifier.py from the LV mass index), sex is from CGPS1
 # (else CGPS10) and age_c is the CGPS1 age centred on its mean. The random intercept models that the two scans of a
 # subject are correlated. The time terms answer: does the measurement change (time), does the change differ between
 # LVH and no LVH (time:LVH) and does that difference differ between women and men (time:LVH:sex).
 # Linked subjects with a value at only one examination are kept, as the LMM can use them (missing at random). With
-# --dropouts the CGPS1 subjects not in the links table are added with their baseline value only.
+# --dropouts the CGPS1 subjects not in the links table are added with their baseline value only, but as the LVH class
+# is from CGPS10 they have none and are left out.
 # As a sensitivity analysis the subjects with both values are also fitted with an ANCOVA:
-# CGPS10 ~ CGPS1 + LVH * sex + age_c. As LVH is defined from the CGPS1 LV mass index, the change in the mass (and in
-# measurements correlated with it, such as the thickness) is affected by regression to the mean, and the LMM (change
+# CGPS10 ~ CGPS1 + LVH * sex + age_c. As LVH is defined from the CGPS10 LV mass index, the classes are chosen on the
+# follow-up value: a subject whose mass grew is more likely to have LVH, so the change in the mass (and in measurements
+# correlated with it, such as the thickness) differs between the classes partly by construction, and the LMM (change
 # scores) and the ANCOVA can disagree (Lord's paradox).
 # The values are read from output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv of each dataset and the
 # subjects are linked by df/CGPS1_CGPS10_links.csv. The tables are saved in df/repeated_measures/LMM_<measurement>_*.csv
 # and the figures in reports/figures/repeated_measures/LMM_<measurement>_*.png, in the style of
 # src/spatio_temporal_myocardinal_changes_ct/plot_style.R. Uses the R package nlme.
-# e.g. Rscript repeated_measures/LMM.R --measurement lvm_g --aorta-exclusion-mm 0 --dropouts
+# e.g. Rscript repeated_measures/LMM.R --measurement lvm_g --aorta-exclusion-mm 0
 #######################################################################################################################
 suppressPackageStartupMessages(library(nlme))
 
@@ -80,7 +82,7 @@ read_summary <- function(root, dataset, aorta_exclusion_mm) {
 #'
 #' @param summaries Named list (CGPS1, CGPS10) of patient summaries.
 #' @param links Data frame with the patient ids in the columns CGPS1 and CGPS10.
-#' @param lvh Data frame with patient_id and LVH of the CGPS1 patients.
+#' @param lvh Data frame with patient_id and LVH of the CGPS10 patients.
 #' @param measurement Column of the measurement.
 #' @param dropouts Add the CGPS1 subjects not in the links table.
 #' @return Data frame with subject, time, value, LVH, sex, age and linked (the subject is in the links table).
@@ -96,7 +98,7 @@ long_table <- function(summaries, links, lvh, measurement, dropouts) {
   baseline <- summaries$CGPS1[match(subjects$CGPS1, summaries$CGPS1$patient_id), ]
   follow_up <- summaries$CGPS10[match(subjects$CGPS10, summaries$CGPS10$patient_id), ]
   sex <- ifelse(is.na(baseline$sex), follow_up$sex, baseline$sex)
-  lvh_class <- as.character(lvh$LVH[match(subjects$CGPS1, lvh$patient_id)])
+  lvh_class <- as.character(lvh$LVH[match(subjects$CGPS10, lvh$patient_id)])
   lvh_class <- ifelse(toupper(lvh_class) == "TRUE", "LVH", ifelse(toupper(lvh_class) == "FALSE", "No LVH", NA))
 
   rows <- lapply(seq_along(DATASETS), function(i) {
@@ -236,7 +238,7 @@ if (sys.nframe() == 0) {
   measurement <- options$measurement
 
   links_path <- file.path(root, "df", "CGPS1_CGPS10_links.csv")
-  lvh_path <- file.path(root, "df", "repeated_measures", "CGPS1_LVH.csv")
+  lvh_path <- file.path(root, "df", "repeated_measures", "CGPS10_LVH.csv")
   if (!file.exists(links_path)) {
     stop(sprintf("Links table not found: %s\nRun comparative_analysis/compare.py first.", links_path))
   }

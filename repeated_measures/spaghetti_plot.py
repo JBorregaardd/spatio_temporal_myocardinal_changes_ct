@@ -1,8 +1,8 @@
 #################################################################################################################################################
 # This script makes a spaghetti plot of one measurement, by default the LV myocardial mass (lvm_g), for the subjects scanned in both CGPS1
 # (baseline) and CGPS10 (10-year follow-up), with women and men side by side in one figure. Each subject is a line from the baseline
-# to the follow-up value, drawn as a faint line coloured by the LVH class of the subject's CGPS1 scan in df/repeated_measures/CGPS1_LVH.csv (made
-# by lvh_classifier.py; CGPS10 is not used for the colour). Only subjects with a value at both examinations and an LVH class are plotted,
+# to the follow-up value, drawn as a faint line coloured by the LVH class of the subject's CGPS10 scan in df/repeated_measures/CGPS10_LVH.csv
+# (made by LVH/lvh_classifier.py; CGPS1 is not used for the colour). Only subjects with a value at both examinations and an LVH class are plotted,
 # and the script prints how many of the linked subjects are left out and why.
 # The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval (t distribution) as a shaded band.
 # The per-patient values are read from <run folder>/statistics/statistics_patient_summary.csv of each dataset, e.g.
@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVH"))
 
 from main_all_df import ROW_LABELS, SEX_CODES  # noqa: E402
-from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
+from lvh_classifier import LVH_DATASET, LVH_FILE, LVH_FOLDER  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     FLAGGED_COLOR,
@@ -167,18 +167,18 @@ def paired_values(summaries: dict[str, pd.DataFrame], links: pd.DataFrame, measu
 
 
 def add_lvh(data: pd.DataFrame, lvh: pd.DataFrame) -> pd.DataFrame:
-    """Add the LVH class of each subject's CGPS1 scan to the long table; CGPS10 is not used.
+    """Add the LVH class of each subject's CGPS10 scan (``LVH_DATASET``) to the long table; CGPS1 is not used.
 
     Args:
         data: Long table from ``paired_values``.
-        lvh: One row per CGPS1 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
+        lvh: One row per CGPS10 patient with ``patient_id`` and ``LVH``, from lvh_classifier.py.
 
     Returns:
-        ``data`` with the column ``LVH`` on both rows of each subject, missing if the CGPS1 scan has no class.
+        ``data`` with the column ``LVH`` on both rows of each subject, missing if the CGPS10 scan has no class.
     """
     classes = lvh.drop_duplicates("patient_id").set_index("patient_id")["LVH"].astype("boolean")
-    cgps1_ids = data["subject"].map(data.loc[data["dataset"] == "CGPS1"].set_index("subject")["patient_id"])
-    return data.assign(LVH=cgps1_ids.map(classes).astype("boolean"))
+    ids = data["subject"].map(data.loc[data["dataset"] == LVH_DATASET].set_index("subject")["patient_id"])
+    return data.assign(LVH=ids.map(classes).astype("boolean"))
 
 
 def draw_spaghetti(ax: plt.Axes, data: pd.DataFrame) -> list[tuple]:
@@ -253,7 +253,7 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", default=None,
                         help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
     parser.add_argument("--lvh", default=None,
-                        help=f"LVH classes of the CGPS1 patients (default: <PROJECT_ROOT>/{LVH_FOLDER}/{LVH_FILE}).")
+                        help=f"LVH classes of the CGPS10 patients (default: <PROJECT_ROOT>/{LVH_FOLDER}/{LVH_FILE}).")
     parser.add_argument("--figure-dir", default=None,
                         help=f"Folder of the plots and the table (default: <PROJECT_ROOT>/{OUTPUT_FOLDER}).")
     args = parser.parse_args()
@@ -286,7 +286,7 @@ if __name__ == "__main__":
     data = add_lvh(data, read_ids(lvh_path, ["patient_id"]))
     missing_lvh = data.loc[data["LVH"].isna(), "subject"].nunique()
     if missing_lvh:
-        print(f"[WARN] {missing_lvh} subjects without an LVH class for their CGPS1 scan are left out of the plots.")
+        print(f"[WARN] {missing_lvh} subjects without an LVH class for their CGPS10 scan are left out of the plots.")
 
     output_folder = Path(args.figure_dir) if args.figure_dir else Path(root) / OUTPUT_FOLDER
     output_folder.mkdir(parents=True, exist_ok=True)
