@@ -61,7 +61,7 @@ SEX_TITLES = {"female": "Women", "male": "Men", "unknown": "Unknown"}
 CLASS_STYLES = {
     "no_lvh": ("No LVH", light(NORMAL_COLOR), NORMAL_COLOR),
     "lvh": ("LVH", light(FLAGGED_COLOR), FLAGGED_COLOR),
-    "no_information": ("No information (no LVMI or sex)", MISSING_COLOR, MUTED_COLOR),
+    "no_information": ("No information", MISSING_COLOR, MUTED_COLOR),
 }
 
 
@@ -196,7 +196,7 @@ def plot_lvh(table: pd.DataFrame, counts: pd.DataFrame, thresholds: dict[str, fl
         ax.grid(axis="y")
         ymax = max(ymax, heights.max(initial=0))
     axes[0].set_ylim(0, 1.25 * ymax)
-    axes[0].set_ylabel("Patients")
+    axes[0].set_ylabel("Subjects")
     axes[1].tick_params(labelleft=False)
 
     ax = axes[2]
@@ -216,7 +216,7 @@ def plot_lvh(table: pd.DataFrame, counts: pd.DataFrame, thresholds: dict[str, fl
     ax.set_xticks(x, [SEX_TITLES[sex] for sex in sexes])
     ax.set_ylim(0, 1.12 * max(counts.loc[sexes, list(CLASS_STYLES)].to_numpy().max(), 1))
     ax.set_xlabel("Sex")
-    ax.set_ylabel("Patients")
+    ax.set_ylabel("Subjects")
     ax.grid(axis="y")
 
     handles = [Patch(facecolor=fill, edgecolor=edge, linewidth=0.8) for _, fill, edge in CLASS_STYLES.values()]
