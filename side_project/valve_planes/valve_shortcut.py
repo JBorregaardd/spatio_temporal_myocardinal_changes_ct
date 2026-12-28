@@ -33,11 +33,12 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 import typer
+from matplotlib.ticker import MultipleLocator
 from scipy.stats import spearmanr
 
 from valve import console, load_paths
 from valve_cycle import CYCLE_FOLDER, VALVES
-from valve_plots import INK_MUTED, SERIES, plt
+from valve_plots import INK_MUTED, PALETTE, SERIES, light, plt
 
 WINDOWS = ("ejection", "filling")
 EXPECTED_OPEN = {
@@ -48,7 +49,7 @@ EXPECTED_OPEN = {
 }
 SHORTCUT_SIGN = {"aortic": -1, "mitral": 1}
 WINDOW_COLORS = {"ejection": SERIES[1], "filling": SERIES[0]}
-VALVE_COLORS = (SERIES[2], "#6250d6")
+VALVE_COLORS = (PALETTE[2], PALETTE[3])
 SHORTCUT_FOLDER = "shortcut"
 MIN_PHASES = 3
 
@@ -201,43 +202,45 @@ def plot_shortcut(phases: pd.DataFrame, path: Path) -> None:
         phases: Output of ``phase_windows``.
         path: Output PNG.
     """
-    fig, axes = plt.subplots(2, 2, figsize=(10, 7.5))
+    fig, axes = plt.subplots(2, 2, figsize=(11, 9), layout="constrained")
     for ax, valve in zip(axes[0], VALVES):
         for window in WINDOWS:
             rows = phases[phases["window"] == window]
             ax.scatter(
                 rows["lv_relative"],
                 rows[f"{valve}_p_open"],
-                s=16,
+                s=18,
                 alpha=0.6,
                 linewidths=0,
                 color=WINDOW_COLORS[window],
-                label=f"{window} (expected {'open' if EXPECTED_OPEN[(valve, window)] else 'closed'})",
+                label=f"{window.capitalize()} (expected {'open' if EXPECTED_OPEN[(valve, window)] else 'closed'})",
             )
-        ax.axhline(0.5, color=INK_MUTED, lw=0.8, ls="--")
+        ax.axhline(0.5, color=INK_MUTED, lw=1, ls="--", label="P(open) = 0.5")
         ax.set(
-            title=f"{valve.capitalize()}: P(open) within a window",
             xlabel="Relative LV volume (0 = ES, 1 = ED)",
-            ylabel="P(open)",
-            ylim=(-0.03, 1.03),
+            ylabel=f"{valve.capitalize()} valve P(open)",
+            xlim=(0, 1),
+            ylim=(0, 1),
         )
-        ax.legend(fontsize=8, loc="center left")
+        ax.legend(loc="upper left", bbox_to_anchor=(0, -0.2))
     for ax, (column, reference) in zip(axes[1], (("offset_es", "ES"), ("offset_ed", "ED"))):
-        ax.axvspan(-2.5, 7.5, color="#e4e3df", lw=0, label="transition (no expected state)")
+        ax.axvspan(-2.5, 7.5, color=light(INK_MUTED, 0.8), lw=0, label="Transition (no expected state)")
         for color, valve in zip(VALVE_COLORS, VALVES):
             called = phases[phases[valve].isin(["open", "closed"])]
             share = called.groupby(column)[valve].apply(lambda states: (states == "open").mean())
-            ax.plot(share.index, share.to_numpy(), color=color, lw=2, marker="o", ms=4, label=f"{valve} called open")
+            ax.plot(
+                share.index, share.to_numpy(), color=color, lw=2, marker="o", ms=5, label=f"{valve.capitalize()} valve"
+            )
         ax.set(
-            title=f"Valves called open around {reference}",
-            xlabel=f"Phase relative to {reference} (%)",
-            ylabel="Share of patients",
+            xlabel=f"Phase relative to {reference} (% of the R-R interval)",
+            ylabel="Share of patients called open",
             xlim=(-30, 30),
-            ylim=(-0.03, 1.03),
+            ylim=(0, 1),
         )
-        ax.legend(fontsize=8, loc="center left", bbox_to_anchor=(0, 0.5) if reference == "ED" else (0.62, 0.5))
-    fig.tight_layout()
-    fig.savefig(path, dpi=160)
+        ax.xaxis.set_major_locator(MultipleLocator(10))
+    axes[1, 0].sharey(axes[1, 1])
+    fig.legend(*axes[1, 0].get_legend_handles_labels(), loc="outside lower center", ncol=3)
+    fig.savefig(path)
     plt.close(fig)
 
 

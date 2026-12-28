@@ -428,7 +428,33 @@ def display_scale(volume: np.ndarray, low: float = 1.0, high: float = 99.5) -> n
     return np.clip((volume - bottom) / (top - bottom), 0, 1).astype(np.float32)
 
 
-def draw_overlay(axis: Any, plane: np.ndarray, heat: np.ndarray, limits: np.ndarray) -> None:
+def figure_tools() -> tuple[Any, Any, Any]:
+    """Pyplot with the repository's plot style applied, the style module and the colour map of the attribution maps.
+
+    Matplotlib is imported here, so the model part of the script runs without it. The attribution colour map is a warm
+    ramp from the style's colours (dark red, vermilion, ochre), as it is drawn over the grey CT.
+
+    Returns:
+        ``(pyplot, plot_style, attribution colour map)``.
+    """
+    import sys
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    from spatio_temporal_myocardinal_changes_ct import plot_style
+
+    plot_style.apply_style()
+    ochre = plot_style.HUES["ochre"]
+    colors = [plot_style.DIVERGING_COLORS[-2], plot_style.HUES["vermilion"], ochre, plot_style.light(ochre, 0.5)]
+    return plt, plot_style, LinearSegmentedColormap.from_list("attribution", colors)
+
+
+def draw_overlay(axis: Any, plane: np.ndarray, heat: np.ndarray, limits: np.ndarray, cmap: Any) -> None:
     """Draw a grey plane with a stretched map over it, more opaque where the map is high.
 
     Args:
@@ -436,12 +462,48 @@ def draw_overlay(axis: Any, plane: np.ndarray, heat: np.ndarray, limits: np.ndar
         plane: Image plane.
         heat: Map plane from ``display_scale``, in [0, 1].
         limits: Grey value limits of the image.
+        cmap: Colour map of the map, from ``figure_tools``.
     """
     axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-    axis.imshow(heat, cmap="inferno", vmin=0, vmax=1, alpha=0.6 * np.sqrt(heat), origin="lower")
+    axis.imshow(heat, cmap=cmap, vmin=0, vmax=1, alpha=0.6 * np.sqrt(heat), origin="lower")
 
 
-def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], title: str, path: Path) -> None:
+def label_grid(axes: np.ndarray, column_labels: list[str], row_labels: list[str]) -> None:
+    """Hide the ticks of an image grid, write the column labels above the first row and the row labels on the left.
+
+    Args:
+        axes: 2D array of axes.
+        column_labels: Label of every column.
+        row_labels: Label of every row.
+    """
+    for axis in axes.flat:
+        axis.set_xticks([])
+        axis.set_yticks([])
+    for axis, label in zip(axes[0], column_labels):
+        axis.xaxis.set_label_position("top")
+        axis.set_xlabel(label)
+    for axis, label in zip(axes[:, 0], row_labels):
+        axis.set_ylabel(label)
+
+
+def add_attribution_colorbar(fig: Any, axes: np.ndarray, cmap: Any) -> None:
+    """Add the labelled colour bar of the attribution maps under the figure.
+
+    Args:
+        fig: The figure.
+        axes: Its axes.
+        cmap: Colour map of the maps.
+    """
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+
+    colorbar = fig.colorbar(
+        ScalarMappable(Normalize(0, 1), cmap), ax=axes, orientation="horizontal", shrink=0.6, aspect=30
+    )
+    colorbar.set_label("Attribution (1st to 99.5th percentile of the map)")
+
+
+def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], path: Path) -> None:
     """Plot the crop and the maps of ``PLOTTED_METHODS`` over it on the three centre planes.
 
     Each map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
@@ -449,40 +511,28 @@ def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], title: str, p
     Args:
         image: Crop (u, v, n).
         maps: Method to map of the crop shape.
-        title: Figure title.
         path: PNG to write.
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
+    plt, _, cmap = figure_tools()
     maps = {method: maps[method] for method in PLOTTED_METHODS if method in maps}
     rows = 1 + len(maps)
-    fig, axes = plt.subplots(rows, 3, figsize=(9, 3 * rows), squeeze=False)
+    fig, axes = plt.subplots(rows, 3, figsize=(9, 3 * rows + 1), squeeze=False, layout="constrained")
     planes = centre_planes(image)
     limits = np.percentile(image, [1, 99])
-    for column, (plane, name) in enumerate(zip(planes, PLANES)):
+    for column, plane in enumerate(planes):
         axes[0, column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-        axes[0, column].set_title(name, fontsize=9)
     for row, (method, attribution) in enumerate(maps.items(), start=1):
         stretched = display_scale(np.clip(attribution, 0, None))
         for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
-            draw_overlay(axes[row, column], plane, heat, limits)
-        axes[row, 0].set_ylabel(method)
-    for axis in axes.flat:
-        axis.set_xticks([])
-        axis.set_yticks([])
-    axes[0, 0].set_ylabel("crop")
-    fig.suptitle(title, fontsize=10)
-    fig.tight_layout()
-    fig.savefig(path, dpi=120)
+            draw_overlay(axes[row, column], plane, heat, limits, cmap)
+    label_grid(axes, [name.capitalize() for name in PLANES], ["Crop", *(method.capitalize() for method in maps)])
+    if maps:
+        add_attribution_colorbar(fig, axes, cmap)
+    fig.savefig(path)
     plt.close(fig)
 
 
-def mean_figure(
-    images: dict[int, list[np.ndarray]], maps: dict[int, dict[str, list[np.ndarray]]], path: Path, title: str
-) -> None:
+def mean_figure(images: dict[int, list[np.ndarray]], maps: dict[int, dict[str, list[np.ndarray]]], path: Path) -> None:
     """Plot the mean crop and the mean normalised map of ``PLOTTED_METHODS`` per class on the three centre planes.
 
     Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
@@ -491,38 +541,30 @@ def mean_figure(
         images: Class to its crops.
         maps: Class to method to its maps, each normalised to a positive sum of 1.
         path: PNG to write.
-        title: Figure title.
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
+    plt, _, cmap = figure_tools()
     classes = sorted(images)
     methods = [method for method in PLOTTED_METHODS if any(maps[label].get(method) for label in classes)]
     shape = (1 + len(methods), 3 * len(classes))
-    fig, axes = plt.subplots(*shape, figsize=(3 * shape[1], 3 * shape[0]), squeeze=False)
+    fig, axes = plt.subplots(*shape, figsize=(3 * shape[1], 3 * shape[0] + 1), squeeze=False, layout="constrained")
+    column_labels = []
     for block, label in enumerate(classes):
         mean_image = np.mean(images[label], axis=0)
         limits = np.percentile(mean_image, [1, 99])
         planes = centre_planes(mean_image)
         for column, (plane, name) in enumerate(zip(planes, PLANES)):
-            axis = axes[0, 3 * block + column]
-            axis.imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-            axis.set_title(f"{LABEL_NAMES[label]} (n={len(images[label])}): {name}", fontsize=8)
+            axes[0, 3 * block + column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
+            column_labels.append(f"Predicted {LABEL_NAMES[label]} (n = {len(images[label])})\n{name}")
         for row, method in enumerate(methods, start=1):
             if not maps[label].get(method):
                 continue
             stretched = display_scale(np.mean(maps[label][method], axis=0))
             for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
-                draw_overlay(axes[row, 3 * block + column], plane, heat, limits)
-            axes[row, 0].set_ylabel(method)
-    for axis in axes.flat:
-        axis.set_xticks([])
-        axis.set_yticks([])
-    fig.suptitle(title, fontsize=10)
-    fig.tight_layout()
-    fig.savefig(path, dpi=110)
+                draw_overlay(axes[row, 3 * block + column], plane, heat, limits, cmap)
+    label_grid(axes, column_labels, ["Mean crop", *(method.capitalize() for method in methods)])
+    if methods:
+        add_attribution_colorbar(fig, axes, cmap)
+    fig.savefig(path)
     plt.close(fig)
 
 
@@ -557,19 +599,12 @@ def add_class_map(
         class_maps[target][method].append(positive / positive.sum())
 
 
-def scan_figure_title(row: dict[str, Any]) -> str:
-    """Title of a scan's figure from its row of ``attention_summary.csv``."""
-    correct = "correct" if row["label"] == row["pred"] else "WRONG"
-    return f"{row['title']}: label {row['label']}, P(open) {float(row['p_open']):.2f} ({correct}), fold {row['fold']}"
-
-
 def replot(out_dir: Path) -> None:
     """Redraw all figures from the saved maps (``maps/*.npz``) without running the model again.
 
     Args:
-        out_dir: Output folder of an earlier run, with ``manifest.json``, ``attention_summary.csv`` and ``maps/``.
+        out_dir: Output folder of an earlier run, with ``attention_summary.csv`` and ``maps/``.
     """
-    manifest = json.loads((out_dir / "manifest.json").read_text())
     codes = {name: code for code, name in LABEL_NAMES.items()}
     with open(out_dir / "attention_summary.csv", newline="") as file:
         rows = list(csv.DictReader(file))
@@ -584,8 +619,8 @@ def replot(out_dir: Path) -> None:
         for method, attribution in maps.items():
             add_class_map(class_maps, target, method, attribution)
         figure_path = out_dir / "scans" / f"{row['case_id']}.png"
-        overlay_figure(crop, maps, scan_figure_title(row), figure_path)
-    mean_figure(images, class_maps, out_dir / "mean_maps.png", f"{manifest['title']}: mean map per predicted class")
+        overlay_figure(crop, maps, figure_path)
+    mean_figure(images, class_maps, out_dir / "mean_maps.png")
     print(f"Redrew {len(rows)} scan figures and the mean maps in {out_dir}", flush=True)
 
 
@@ -651,7 +686,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
 
             correct = "correct" if row["label"] == row["pred"] else "WRONG"
             figure_path = out_dir / "scans" / f"{scan['case_id']}.png"
-            overlay_figure(crop, maps, scan_figure_title(row), figure_path)
+            overlay_figure(crop, maps, figure_path)
             np.savez_compressed(
                 out_dir / "maps" / f"{scan['case_id']}.npz",
                 image=crop.astype(np.float16), **{method: value.astype(np.float16) for method, value in maps.items()},
@@ -671,7 +706,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
-    mean_figure(images, class_maps, out_dir / "mean_maps.png", f"{manifest['title']}: mean map per predicted class")
+    mean_figure(images, class_maps, out_dir / "mean_maps.png")
 
 
 if __name__ == "__main__":

@@ -11,9 +11,14 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from dotenv import load_dotenv
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LVM_thickness"))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import PALETTE, TEXT_COLOR, apply_style, light  # noqa: E402
+
+BOX_COLOR = PALETTE[0]
 
 
 def detect_outliers_per_segment(data):
@@ -55,38 +60,59 @@ def detect_outliers_per_segment(data):
     return pd.DataFrame()
 
 
-def plot_segment(data, segment, output_path):
+def box_style() -> dict:
+    """Keyword arguments of ``Axes.boxplot`` in the repo's style: light blue boxes outlined in blue.
+
+    Returns:
+        The keyword arguments; the outliers (1.5 IQR) are drawn as small blue dots.
     """
-    Create a boxplot for one segment across patients.
+    return {
+        "widths": 0.6,
+        "patch_artist": True,
+        "boxprops": {"facecolor": light(BOX_COLOR), "edgecolor": BOX_COLOR},
+        "medianprops": {"color": TEXT_COLOR, "linewidth": 1.6},
+        "whiskerprops": {"color": BOX_COLOR},
+        "capprops": {"color": BOX_COLOR},
+        "flierprops": {"marker": "o", "markersize": 3, "markerfacecolor": BOX_COLOR, "markeredgecolor": "none"},
+    }
+
+
+def plot_segment(data: pd.DataFrame, segment: int, output_path: str) -> None:
+    """Boxplot of the median thickness of one segment across patients, with every patient as a dot.
+
+    Args:
+        data: One row per patient and segment with ``segment`` and ``median_thickness``.
+        segment: AHA segment to plot.
+        output_path: Where to save the figure.
     """
+    values = data.loc[data["segment"] == segment, "median_thickness"].dropna()
+    fig, ax = plt.subplots(figsize=(4, 6), layout="constrained")
+    style = box_style()
+    style["showfliers"] = False
+    ax.boxplot(values, tick_labels=[str(segment)], **style)
+    ax.scatter([1] * len(values), values, color=BOX_COLOR, alpha=0.5, s=12, linewidths=0, zorder=3)
+    ax.set_xlabel("AHA segment")
+    ax.set_ylabel("Median thickness (mm)")
+    fig.savefig(output_path)
+    plt.close(fig)
 
-    segment_data = data[
-        data["segment"] == segment
-    ]
 
-    plt.figure(figsize=(8, 6))
+def plot_all_segments(data: pd.DataFrame, output_path: str) -> None:
+    """Boxplots of the median thickness of every segment across patients; the dots are the outliers (1.5 IQR).
 
-    plt.boxplot(
-        segment_data["median_thickness"],
-        vert=True
-    )
-
-    # Plot individual patient values
-    x = [1] * len(segment_data)
-
-    plt.scatter(
-        x,
-        segment_data["median_thickness"],
-        alpha=0.5
-    )
-
-    plt.ylabel("Median thickness (mm)")
-    plt.title(f"Median myocardial thickness - Segment {segment}")
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=300)
-    plt.close()
-
+    Args:
+        data: One row per patient and segment with ``segment`` and ``median_thickness``.
+        output_path: Where to save the figure.
+    """
+    segments = sorted(data["segment"].dropna().unique())
+    values = [data.loc[data["segment"] == segment, "median_thickness"].dropna() for segment in segments]
+    fig, ax = plt.subplots(figsize=(12, 5.5), layout="constrained")
+    ax.boxplot(values, tick_labels=[str(int(segment)) for segment in segments], **box_style())
+    ax.set_xlabel("AHA segment")
+    ax.set_ylabel("Median thickness (mm)")
+    ax.set_ylim(bottom=0)
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def parse_args() -> argparse.Namespace:
@@ -103,7 +129,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def main():
-
+    """Find the per-segment thickness outliers of one run, save them and plot the thickness of every segment."""
+    apply_style()
     args = parse_args()
 
     # Find project root
@@ -159,33 +186,8 @@ def main():
     # Create plots for each segment
     # --------------------------------------------------
 
-    plt.figure(figsize=(14, 7))
-
-    data.boxplot(
-        column="median_thickness",
-        by="segment"
-    )
-
-    plt.xlabel("Segment")
-    plt.ylabel("Median thickness (mm)")
-    plt.title("Median myocardial thickness across patients by segment")
-
-    plt.suptitle("")  # Remove pandas' automatic title
-
-    plt.tight_layout()
-
-    plot_path = os.path.join(
-        output_folder,
-        "thickness_by_segment.png"
-    )
-
-    plt.savefig(
-        plot_path,
-        dpi=300
-    )
-
-    plt.close()
-
+    plot_path = os.path.join(output_folder, "thickness_by_segment.png")
+    plot_all_segments(data, plot_path)
     print(f"Plot saved to: {plot_path}")
 
 

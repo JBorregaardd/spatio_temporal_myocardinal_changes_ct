@@ -1,6 +1,6 @@
 #################################################################################################################################################
 # This script takes as input the statistics_thickness_per_segment.csv and creates scatter plots for
-# the mean/median thickness and the volume/median thickness of each segment across all patients.
+# the mean/median thickness and the volume/median thickness of each segment across all patients, coloured by AHA level.
 # It reads <output>/<dataset>_<aorta-exclusion-mm>/statistics/ (written by measurements/main_statistics_df.py) and saves the plot there.
 # e.g. uv run initial_data_investigation/scatter_analysis.py --dataset ImageCAS_1-200 --aorta-exclusion-mm 2.5
 #################################################################################################################################################
@@ -10,67 +10,44 @@ import sys
 import argparse
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.colors import Normalize
+import numpy as np
 from dotenv import load_dotenv
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LVM_thickness"))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import SEQUENTIAL_CMAP, apply_style  # noqa: E402
+
+LEVELS = {"Basal (1-6)": range(1, 7), "Mid (7-12)": range(7, 13), "Apical (13-16)": range(13, 17), "Apex (17)": [17]}
 
 
-def plot_volume_vs_thickness(data, output_path):
+def plot_volume_vs_thickness(data: pd.DataFrame, output_path: str) -> None:
+    """Scatter plots of mean against median thickness and of volume against median thickness, one dot per segment.
+
+    The segments are coloured by their AHA level (basal, mid, apical, apex) in shades of one hue, from light at the
+    base to dark at the apex.
+
+    Args:
+        data: One row per patient and segment with ``segment``, ``mean_thickness``, ``median_thickness`` and
+            ``volume_ml``.
+        output_path: Where to save the figure.
     """
-    Create a figure with two scatter plots: mean vs. median myocardial
-    thickness, and volume vs. median myocardial thickness.
-    Each segment is shown with a color from a gradient colormap,
-    ordered from segment 1 (start color) to segment 17 (end color).
-    """
+    fig, (ax_mean, ax_volume) = plt.subplots(1, 2, figsize=(12, 5.5), sharey=True, layout="constrained")
+    colors = SEQUENTIAL_CMAP(np.linspace(0.4, 0.95, len(LEVELS)))
+    for (level, segments), color in zip(LEVELS.items(), colors):
+        level_data = data[data["segment"].isin(segments)]
+        style = {"color": color, "alpha": 0.6, "s": 14, "linewidths": 0}
+        ax_mean.scatter(level_data["mean_thickness"], level_data["median_thickness"], label=level, **style)
+        ax_volume.scatter(level_data["volume_ml"], level_data["median_thickness"], **style)
 
-    fig, (ax_mean, ax_volume) = plt.subplots(1, 2, figsize=(18, 7))
-
-    cmap = plt.get_cmap("viridis")
-    norm = Normalize(vmin=1, vmax=17)
-
-    for segment, segment_data in data.groupby("segment"):
-        color = cmap(norm(segment))
-
-        ax_mean.scatter(
-            segment_data["mean_thickness"],
-            segment_data["median_thickness"],
-            label=f"Segment {segment}",
-            color=color,
-            alpha=0.7
-        )
-
-        ax_volume.scatter(
-            segment_data["volume_ml"],
-            segment_data["median_thickness"],
-            label=f"Segment {segment}",
-            color=color,
-            alpha=0.7
-        )
-
-    ax_mean.set_xlabel("Mean thickness (mm)", fontsize=16)
-    ax_mean.set_ylabel("Median thickness (mm)", fontsize=16)
-    ax_mean.set_title("Mean vs. median myocardial thickness", fontsize=18)
-    ax_mean.tick_params(axis="both", labelsize=14)
-
-    ax_volume.set_xlabel("Volume (mL)", fontsize=16)
-    ax_volume.set_ylabel("Median thickness (mm)", fontsize=16)
-    ax_volume.set_title("Volume vs. median myocardial thickness", fontsize=18)
-    ax_volume.tick_params(axis="both", labelsize=14)
-
-    ax_volume.legend(
-        title="Segment",
-        bbox_to_anchor=(1.05, 1),
-        loc="upper left",
-        fontsize=14,
-        title_fontsize=15
-    )
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=300)
-    plt.close()
+    ax_mean.set_xlabel("Mean thickness (mm)")
+    ax_mean.set_ylabel("Median thickness (mm)")
+    ax_volume.set_xlabel("Segment volume (mL)")
+    fig.legend(title="AHA segments", loc="outside right center", markerscale=2)
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def parse_args() -> argparse.Namespace:
@@ -87,7 +64,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def main():
-
+    """Read the per-segment statistics of one run and save the scatter plots next to them."""
+    apply_style()
     args = parse_args()
 
     # Find project root

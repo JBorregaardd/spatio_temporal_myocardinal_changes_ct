@@ -23,10 +23,13 @@ import SimpleITK as sitk
 from scipy.spatial import cKDTree
 from vtk.util.numpy_support import vtk_to_numpy
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LVM_thickness"))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, DataSource, load_environment, run_output_dir  # noqa: E402
 from utils import utils  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import MUTED_COLOR, PALETTE, apply_style, light  # noqa: E402
 
 FINISHED_MARKER = "done.json"
 SEGMENTS = range(1, 18)
@@ -34,9 +37,8 @@ DEFAULT_THRESHOLDS = [float(t) for t in np.arange(0.0, 8.01, 0.5)]
 PROFILE_BIN_MM = 0.5
 OUTPUT_SUBFOLDER = os.path.join("statistics", "aorta_sensitivity")
 
-TARGET_COLOR = "#2a78d6"
-OTHER_COLOR = "#eb6834"
-MUTED_INK = "#6b6a63"
+TARGET_COLOR = PALETTE[0]
+OTHER_COLOR = PALETTE[1]
 
 
 def vertex_segments(vertices: np.ndarray, folder: str) -> np.ndarray:
@@ -179,9 +181,32 @@ def suggest_threshold(summary: pd.DataFrame, tolerance_mm: float) -> float:
     return float(gap.index[(gap - gap.iloc[-1]).abs() <= tolerance_mm].min())
 
 
-def _band(ax: plt.Axes, x: np.ndarray, grouped: pd.core.groupby.SeriesGroupBy, color: str, label: str) -> None:
-    ax.fill_between(x, grouped.quantile(0.25), grouped.quantile(0.75), color=color, alpha=0.2, linewidth=0)
-    ax.plot(x, grouped.median(), color=color, linewidth=2, marker="o", markersize=5, label=label)
+def _band(ax: plt.Axes, x: np.ndarray, grouped: pd.core.groupby.SeriesGroupBy, color: str) -> tuple:
+    """Draw the median of each group as a line with markers and its interquartile range as a light band.
+
+    Args:
+        ax: Axes to draw on.
+        x: Position of each group.
+        grouped: Values grouped by position.
+        color: Colour of the line; the band is a light tint of it.
+
+    Returns:
+        The band and the line, as one legend handle.
+    """
+    band = ax.fill_between(x, grouped.quantile(0.25), grouped.quantile(0.75), color=light(color), linewidth=0)
+    (line,) = ax.plot(x, grouped.median(), color=color, linewidth=2, marker="o", markersize=5)
+    return band, line
+
+
+def _legend(ax: plt.Axes, bands: list[tuple[tuple, str]]) -> None:
+    """Legend of the bands drawn with ``_band`` followed by the other labelled artists of the panel.
+
+    Args:
+        ax: Axes of the legend.
+        bands: Handle from ``_band`` and its label, per band.
+    """
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend([handle for handle, _ in bands] + handles, [label for _, label in bands] + labels, loc="best")
 
 
 def plot_sensitivity(
@@ -202,80 +227,63 @@ def plot_sensitivity(
         suggested: Threshold to mark on the sweep panels.
         output_path: PNG path.
     """
-    fig, axes = plt.subplots(2, 2, figsize=(16, 12))
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9), layout="constrained")
     by_threshold = summary.groupby("threshold_mm")
     x = np.array(sorted(summary["threshold_mm"].unique()))
     neighbour_text = "/".join(str(n) for n in neighbours)
 
+    median_label = "Median of the patients (IQR band)"
+    bands = {}
     ax = axes[0, 0]
-    _band(ax, x, by_threshold["target_gap_mm"], TARGET_COLOR, "Median across patients (IQR shaded)")
-    ax.axhline(0, color=MUTED_INK, linewidth=1)
-    ax.set_ylabel(f"Segment {target} minus mean of {neighbour_text} (mm)", fontsize=16)
-    ax.set_title(f"Segment {target} vs. its neighbours", fontsize=18)
+    bands[ax] = [(_band(ax, x, by_threshold["target_gap_mm"], TARGET_COLOR), median_label)]
+    ax.axhline(0, color=MUTED_COLOR, linewidth=1, label="No difference")
+    ax.set_ylabel(f"Segment {target} minus mean of {neighbour_text} (mm)")
 
     ax = axes[0, 1]
     lost = summary.assign(target_vertices_lost_fraction=summary["target_vertices_lost_fraction"] * 100)
-    _band(
-        ax,
-        x,
-        lost.groupby("threshold_mm")["target_vertices_lost_fraction"],
-        TARGET_COLOR,
-        "Median across patients (IQR shaded)",
-    )
-    ax.set_ylabel(f"Segment {target} measurements removed (%)", fontsize=16)
-    ax.set_title(f"Cost: segment {target} coverage", fontsize=18)
+    lost_band = _band(ax, x, lost.groupby("threshold_mm")["target_vertices_lost_fraction"], TARGET_COLOR)
+    bands[ax] = [(lost_band, median_label)]
+    ax.set_ylabel(f"Segment {target} measurements removed (%)")
+    ax.set_ylim(bottom=0)
 
     ax = axes[1, 0]
     shift = by_threshold["max_other_shift_mm"]
     ax.plot(x, shift.median(), color=TARGET_COLOR, linewidth=2, marker="o", markersize=5, label="Median")
-    ax.plot(x, shift.quantile(0.95), color=OTHER_COLOR, linewidth=2, marker="o", markersize=5, label="95th percentile")
-    ax.set_ylabel("Largest change in another segment (mm)", fontsize=16)
-    ax.set_title("Side effect on the other segments", fontsize=18)
+    ax.plot(x, shift.quantile(0.95), color=TARGET_COLOR, linewidth=2, linestyle="--", marker="o", markersize=5,
+            label="95th percentile")
+    ax.set_ylabel("Largest change in another segment (mm)")
+    ax.set_ylim(bottom=0)
 
     for ax in (axes[0, 0], axes[0, 1], axes[1, 0]):
-        ax.axvline(suggested, color=MUTED_INK, linewidth=1, linestyle="--")
-        ax.text(
-            suggested,
-            0.98,
-            f" suggested {suggested:g} mm",
-            transform=ax.get_xaxis_transform(),
-            va="top",
-            fontsize=13,
-            color=MUTED_INK,
+        ax.axvline(
+            suggested, color=MUTED_COLOR, linewidth=1, linestyle=":", label=f"Suggested distance ({suggested:g} mm)"
         )
-        ax.set_xlabel("Exclusion distance to aorta (mm)", fontsize=16)
-        ax.legend(fontsize=13, loc="best")
+        ax.set_xlabel("Exclusion distance to aorta (mm)")
+        _legend(ax, bands.get(ax, []))
 
     ax = axes[1, 1]
+    profile_bands = []
     per_patient = profile.assign(group=np.where(profile["segment"] == target, "target", "other"))
     per_patient = per_patient[per_patient["segment"] != 17]
     per_patient = per_patient.groupby(["group", "patient_id", "distance_bin_mm"])["median_thickness"].median()
     top_bin = profile["distance_bin_mm"].max()
     for group, color, label in (
-        ("target", TARGET_COLOR, f"Segment {target}"),
-        ("other", OTHER_COLOR, "Segments 1-16 except " + str(target)),
+        ("target", TARGET_COLOR, f"Segment {target}, median (IQR band)"),
+        ("other", OTHER_COLOR, f"Segments 1-16 except {target}, median (IQR band)"),
     ):
         if group not in per_patient.index.get_level_values("group"):
             continue
         curve = per_patient.loc[group].groupby("distance_bin_mm")
         bins = np.array(sorted(curve.groups)) + PROFILE_BIN_MM / 2
         bins[-1] = top_bin + PROFILE_BIN_MM
-        _band(ax, bins, curve, color, label)
-    ax.set_xlabel(f"Distance to aorta (mm; last point = beyond {top_bin:g})", fontsize=16)
-    ax.set_ylabel("Thickness (mm)", fontsize=16)
-    ax.set_title("Thickness vs. distance to the aorta, no exclusion", fontsize=18)
-    ax.legend(fontsize=13, loc="best")
+        profile_bands.append((_band(ax, bins, curve, color), label))
+    ax.set_xlabel(f"Distance to aorta without exclusion (mm; last point = beyond {top_bin:g})")
+    ax.set_ylabel("Thickness (mm)")
+    ax.set_ylim(bottom=0)
+    _legend(ax, profile_bands)
 
-    for ax in axes.ravel():
-        ax.tick_params(axis="both", labelsize=14)
-        ax.grid(color="#e1e0d9", linewidth=0.8)
-        ax.set_axisbelow(True)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=300)
-    plt.close()
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def find_finished_patients(output_dir: str) -> list[str]:
@@ -286,6 +294,7 @@ def find_finished_patients(output_dir: str) -> list[str]:
 
 def main() -> None:
     """Parse arguments, run the sweep for the selected patients, and write the CSVs and figure."""
+    apply_style()
     parser = argparse.ArgumentParser(description="Sensitivity analysis of the aortic exclusion distance.")
     parser.add_argument("--dataset", required=True,
                         help="Dataset name of the pipeline run to analyse; reads <output-dir>/<dataset>_<mm>mm.")

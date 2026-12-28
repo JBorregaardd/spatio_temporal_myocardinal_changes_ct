@@ -1091,6 +1091,7 @@ def plots(
     settings = f"{summary['encoder']} {summary['peft'].replace('_', ' ')}, lr {summary['lr']:g}, run {summary['run']}"
     if summary["note"]:
         settings += f" ({summary['note']})"
+    console.print(f"{valve.value.capitalize()} valve, {settings}")
     written = []
 
     best_metric = selected.resolved.get("training", {}).get("best_checkpoint_metric") or "val_AUROC"
@@ -1099,12 +1100,10 @@ def plots(
         history = read_json(fold.path / "metrics.json")
         if history is None:
             continue
-        title = f"{valve.value.capitalize()} valve: training"
         curves_path = out_dir / "training_curves.png"
         if cross_validated:
-            title += f", fold {fold.path.name} of {selected.n_folds}"
             curves_path = out_dir / f"training_curves_fold{fold.path.name}.png"
-        figures.plot_training_curves(history, best_metric, title, settings, curves_path)
+        figures.plot_training_curves(history, best_metric, curves_path)
         written.append(curves_path)
 
     csv_path = run_result(paths.results_dir, selected, "test_predictions.csv")
@@ -1115,8 +1114,13 @@ def plots(
     else:
         rows = sorted(read_predictions(csv_path), key=lambda row: row["p_open"])
         confusion_path = out_dir / "confusion_matrix.png"
-        title = f"{valve.value.capitalize()} valve: test confusion matrix"
-        figures.plot_confusion_matrix(compute_metrics(rows), title, confusion_path)
+        metrics = compute_metrics(rows)
+        figures.plot_confusion_matrix(metrics, confusion_path)
+        values = [("F1", "f1_macro"), ("balanced accuracy", "balanced_accuracy"), ("AUROC", "auroc")]
+        console.print(
+            f"Test: {', '.join(f'{name} {metrics[key]:.3f}' for name, key in values if metrics.get(key) is not None)}"
+            f" ({metrics['n']} scans)"
+        )
         written.append(confusion_path)
 
         key = load_blinded_key(paths) if show_phase else {}
@@ -1142,10 +1146,10 @@ def plots(
         if entries and (show_all or any(kind == "misclassified" for kind, _ in gallery_rows(rows, False, False))):
             gallery_path = out_dir / ("test_scans.png" if show_all else "misclassified_scans.png")
             n_wrong = sum(row["label"] != row["pred"] for row in rows)
-            subtitle = f"{n_wrong} of {len(rows)} test scans misclassified · {settings}"
+            console.print(f"{n_wrong} of {len(rows)} test scans misclassified")
             if not any(view is not None for entry in entries for view in entry.views):
                 console.print(f"[yellow]No labelling PNGs found in {paths.planes_dir} (set VALVE_PLANES_DIR).[/yellow]")
-            figures.plot_scan_gallery(entries, f"{valve.value.capitalize()} valve: test scans", subtitle, gallery_path)
+            figures.plot_scan_gallery(entries, gallery_path)
             written.append(gallery_path)
         else:
             console.print("No misclassified test scans, so no gallery.")

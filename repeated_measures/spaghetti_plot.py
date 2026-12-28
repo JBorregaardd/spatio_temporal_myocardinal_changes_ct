@@ -1,7 +1,7 @@
 #################################################################################################################################################
 # This script makes a spaghetti plot of one measurement, by default the LV myocardial mass (lvm_g), for the subjects scanned in both CGPS1
-# (baseline) and CGPS10 (10-year follow-up), one plot for women and one for men. Each subject is a line from the baseline to the follow-up
-# value, drawn as a faint line coloured by the LVH class of the subject's CGPS1 scan in df/repeated_measures/CGPS1_LVH.csv (made
+# (baseline) and CGPS10 (10-year follow-up), with women and men side by side in one figure. Each subject is a line from the baseline
+# to the follow-up value, drawn as a faint line coloured by the LVH class of the subject's CGPS1 scan in df/repeated_measures/CGPS1_LVH.csv (made
 # by lvh_classifier.py; CGPS10 is not used for the colour). Only subjects with a value at both examinations and an LVH class are plotted,
 # and the script prints how many of the linked subjects are left out and why.
 # The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval (t distribution) as a shaded band.
@@ -22,22 +22,31 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from scipy import stats  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from main_all_df import ROW_LABELS, SEX_CODES  # noqa: E402
 from lvh_classifier import LVH_FILE, LVH_FOLDER  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    FLAGGED_COLOR,
+    MUTED_COLOR,
+    NORMAL_COLOR,
+    apply_style,
+    light,
+)
 
 DATASETS = {"CGPS1": "Baseline", "CGPS10": "10-year follow-up"}
 LINKS_FILE = "CGPS1_CGPS10_links.csv"
 PATIENT_SUMMARY = os.path.join("statistics", "statistics_patient_summary.csv")
 OUTPUT_FOLDER = os.path.join("reports", "figures", "repeated_measures")
 SEX_TITLES = {"male": "Men", "female": "Women"}
-LVH_STYLES = {False: ("No LVH", "#1f77b4"), True: ("LVH", "#d62728")}
+LVH_STYLES = {False: ("No LVH", NORMAL_COLOR), True: ("LVH", FLAGGED_COLOR)}
 PATIENT_ALPHA = 0.12
 
 
@@ -171,55 +180,70 @@ def add_lvh(data: pd.DataFrame, lvh: pd.DataFrame) -> pd.DataFrame:
     return data.assign(LVH=cgps1_ids.map(classes).astype("boolean"))
 
 
-def spaghetti_plot(
-    data: pd.DataFrame, label: str, group: str = "", ylim: tuple[float, float] | None = None
-) -> plt.Figure:
-    """Spaghetti plot with one faint line per subject from baseline to follow-up, coloured by LVH.
-
-    The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval as a lightly shaded
-    band with thin lines at its bounds.
+def draw_spaghetti(ax: plt.Axes, data: pd.DataFrame) -> list[tuple]:
+    """Draw one faint line per subject from baseline to follow-up and the mean with 95% CI of each LVH class.
 
     Args:
+        ax: Axes to draw on.
         data: Long table from ``add_lvh`` with a ``True``/``False`` LVH class for every subject.
-        label: Axis label of the measurement, e.g. ``Mass (g)``.
-        group: Name of the subjects in the title, e.g. ``Women``; empty for all subjects.
-        ylim: Limits of the y axis, e.g. the same for the plots of women and men; automatic if not given.
 
     Returns:
-        The figure.
+        One ``(handle, label)`` per LVH class with subjects, for the legend.
     """
-    positions = {dataset: x for x, dataset in enumerate(DATASETS)}
-    n_subjects = data["subject"].nunique()
-
-    fig, ax = plt.subplots(figsize=(5, 6))
-    handles, labels = [], []
+    x = list(range(len(DATASETS)))
+    entries = []
     for lvh, (name, colour) in LVH_STYLES.items():
         subjects = data[data["LVH"] == lvh]
         wide = subjects.pivot(index="subject", columns="dataset", values="value")[list(DATASETS)]
         if wide.empty:
             continue
-        x = list(positions.values())
         ax.plot(x, wide.to_numpy().T, color=colour, linewidth=0.6, alpha=PATIENT_ALPHA, zorder=1)
         summary = mean_ci(wide)
-        band = ax.fill_between(x, summary["lower"], summary["upper"], color=colour, alpha=0.2, linewidth=0, zorder=2)
+        band = ax.fill_between(x, summary["lower"], summary["upper"], color=light(colour), linewidth=0, zorder=2)
         for bound in ("lower", "upper"):
-            ax.plot(x, summary[bound], color=colour, linewidth=1, alpha=0.8, zorder=3)
+            ax.plot(x, summary[bound], color=colour, linewidth=1, zorder=3)
         (mean_line,) = ax.plot(x, summary["mean"], color=colour, linewidth=3, zorder=4)
-        handles.append((band, mean_line))
-        labels.append(f"{name} (n = {len(wide)})")
-    ax.set_xticks(list(positions.values()), [f"{dataset}\n{DATASETS[dataset]}" for dataset in DATASETS])
+        entries.append(((band, mean_line), f"{name}, mean (95% CI)"))
+    ax.set_xticks(x, [f"{dataset}\n{DATASETS[dataset]}" for dataset in DATASETS])
     ax.set_xlim(-0.3, len(DATASETS) - 0.7)
-    ax.set_ylabel(label)
-    ax.set_title(f"{group or 'All'}: {label} (n = {n_subjects})")
-    if ylim is not None:
-        ax.set_ylim(*ylim)
-    ax.legend(handles, labels, title="Mean (95% CI)", loc="upper left", frameon=False)
-    ax.spines[["top", "right"]].set_visible(False)
-    fig.tight_layout()
+    return entries
+
+
+def spaghetti_plot(groups: dict[str, pd.DataFrame], label: str) -> plt.Figure:
+    """Spaghetti plots of the groups side by side, with one faint line per subject coloured by LVH.
+
+    The mean of each LVH class is drawn on top as a thick line, with its 95% confidence interval as a lightly shaded
+    band with thin lines at its bounds. The panels share the y axis; each panel's x label names the group and its
+    number of subjects per LVH class.
+
+    Args:
+        groups: Name of the group, e.g. ``Women``, to its long table from ``add_lvh`` with a ``True``/``False`` LVH
+            class for every subject.
+        label: Axis label of the measurement, e.g. ``Mass (g)``.
+
+    Returns:
+        The figure.
+    """
+    fig, axes = plt.subplots(
+        1, len(groups), figsize=(4.5 * len(groups), 6), sharey=True, layout="constrained", squeeze=False
+    )
+    entries: dict[str, tuple] = {}
+    for ax, (group, data) in zip(axes[0], groups.items()):
+        for handle, entry in draw_spaghetti(ax, data):
+            entries.setdefault(entry, handle)
+        counts = data.groupby("LVH")["subject"].nunique()
+        n_text = ", ".join(f"{name} n = {counts.get(lvh, 0)}" for lvh, (name, _) in LVH_STYLES.items())
+        ax.set_xlabel(f"{group}\n({n_text})")
+    axes[0, 0].set_ylabel(label)
+    subject_line = Line2D([], [], color=MUTED_COLOR, linewidth=0.6)
+    handles = [subject_line, *entries.values()]
+    labels = ["One subject (colour of its LVH class)", *entries]
+    fig.legend(handles, labels, loc="outside lower center", ncol=len(handles), frameon=False)
     return fig
 
 
 if __name__ == "__main__":
+    apply_style()
     root, _ = load_environment()
 
     parser = argparse.ArgumentParser(description="Spaghetti plot of one measurement from CGPS1 to CGPS10 per subject.")
@@ -267,18 +291,21 @@ if __name__ == "__main__":
     output_folder.mkdir(parents=True, exist_ok=True)
     data.to_csv(output_folder / f"spaghetti_{args.measurement}.csv", index=False)
 
-    padding = 0.05 * (data["value"].max() - data["value"].min())
-    ylim = (data["value"].min() - padding, data["value"].max() + padding)
     missing_sex = data.loc[data["sex"].isna(), "subject"].nunique()
     if missing_sex:
-        print(f"[WARN] {missing_sex} subjects without sex are left out of the plots.")
+        print(f"[WARN] {missing_sex} subjects without sex are left out of the plot.")
+    groups = {}
     for sex, code in SEX_CODES.items():
         group = data[(data["sex"] == code) & data["LVH"].notna()]
         if group.empty:
-            print(f"[WARN] No {sex} subjects, no plot made.")
+            print(f"[WARN] No {sex} subjects, left out of the plot.")
             continue
-        figure = spaghetti_plot(group, ROW_LABELS[args.measurement], SEX_TITLES[sex], ylim)
-        figure_path = output_folder / f"spaghetti_{args.measurement}_{sex}.png"
-        figure.savefig(figure_path, dpi=300)
-        plt.close(figure)
-        print(f"{SEX_TITLES[sex]}: n = {group['subject'].nunique()}, plot saved to: {figure_path}")
+        groups[SEX_TITLES[sex]] = group
+        print(f"{SEX_TITLES[sex]}: n = {group['subject'].nunique()}")
+    if not groups:
+        raise SystemExit("No subjects with sex and LVH class to plot.")
+    figure = spaghetti_plot(groups, ROW_LABELS[args.measurement])
+    figure_path = output_folder / f"spaghetti_{args.measurement}.png"
+    figure.savefig(figure_path)
+    plt.close(figure)
+    print(f"Plot saved to: {figure_path}")

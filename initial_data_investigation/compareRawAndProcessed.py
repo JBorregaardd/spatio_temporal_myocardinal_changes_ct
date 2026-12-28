@@ -13,9 +13,12 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from dotenv import load_dotenv
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "LVM_thickness"))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import PALETTE, TEXT_COLOR, apply_style, light  # noqa: E402
 
 BASAL_SEGMENTS = {
     1: "Basal anterior",
@@ -44,34 +47,38 @@ def load_basal_thickness(run_dir: str) -> pd.DataFrame:
     return data[data["segment"].isin(BASAL_SEGMENTS)]
 
 
-def plot_raw_vs_processed(raw: pd.DataFrame, processed: pd.DataFrame, raw_title: str, processed_title: str,
+def plot_raw_vs_processed(raw: pd.DataFrame, processed: pd.DataFrame, raw_label: str, processed_label: str,
                           output_path: str) -> None:
     """Two side-by-side boxplots of the basal median thickness, raw and processed, on a shared y-axis.
 
     Args:
         raw: Basal rows of the raw run.
         processed: Basal rows of the processed run.
-        raw_title: Title of the raw panel.
-        processed_title: Title of the processed panel.
+        raw_label: Name of the raw run, put in the x label of its panel.
+        processed_label: Name of the processed run, put in the x label of its panel.
         output_path: Where the figure is saved.
     """
-    fig, axes = plt.subplots(1, 2, figsize=(18, 7), sharey=True)
-
-    for ax, data, title in [(axes[0], raw, raw_title), (axes[1], processed, processed_title)]:
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=True, layout="constrained")
+    color = PALETTE[0]
+    labels = [f"{segment}\n" + name.removeprefix("Basal ") for segment, name in BASAL_SEGMENTS.items()]
+    for ax, data, run_label in [(axes[0], raw, raw_label), (axes[1], processed, processed_label)]:
         values = [data.loc[data["segment"] == segment, "median_thickness"].dropna() for segment in BASAL_SEGMENTS]
-        ax.boxplot(values)
-        ax.set_xticks(range(1, len(BASAL_SEGMENTS) + 1))
-        labels = [f"{segment}\n" + name.replace(" ", "\n") for segment, name in BASAL_SEGMENTS.items()]
-        ax.set_xticklabels(labels, fontsize=13)
-        ax.set_title(title, fontsize=18)
-        ax.set_xlabel("Segment", fontsize=16)
-        ax.tick_params(axis="y", labelsize=14)
-
-    axes[0].set_ylabel("Median thickness (mm)", fontsize=16)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=300)
-    plt.close()
+        ax.boxplot(
+            values,
+            tick_labels=labels,
+            widths=0.6,
+            patch_artist=True,
+            boxprops={"facecolor": light(color), "edgecolor": color},
+            medianprops={"color": TEXT_COLOR, "linewidth": 1.6},
+            whiskerprops={"color": color},
+            capprops={"color": color},
+            flierprops={"marker": "o", "markersize": 3, "markerfacecolor": color, "markeredgecolor": "none",
+                        "alpha": 0.6},
+        )
+        ax.set_xlabel(f"Basal AHA segment, {run_label}")
+    axes[0].set_ylabel("Median thickness (mm)")
+    fig.savefig(output_path)
+    plt.close(fig)
 
 
 def parse_args() -> argparse.Namespace:
@@ -89,7 +96,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def main():
-
+    """Compare the basal thickness of the raw and processed runs of one dataset and save the plot and summary."""
+    apply_style()
     args = parse_args()
 
     # Find project root
@@ -135,8 +143,8 @@ def main():
     plot_raw_vs_processed(
         raw,
         processed,
-        f"Raw ({args.raw_mm:g} mm aortic exclusion)",
-        f"Processed ({args.processed_mm:g} mm aortic exclusion)",
+        f"raw ({args.raw_mm:g} mm aortic exclusion)",
+        f"processed ({args.processed_mm:g} mm aortic exclusion)",
         plot_path,
     )
 

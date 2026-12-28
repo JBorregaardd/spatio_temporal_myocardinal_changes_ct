@@ -14,7 +14,8 @@
 # regression to the mean, and the LMM (change scores) and the ANCOVA can disagree (Lord's paradox).
 # The values are read from output/<dataset>_<mm>mm/statistics/statistics_patient_summary.csv of each dataset and the
 # subjects are linked by df/CGPS1_CGPS10_links.csv. The tables are saved in df/repeated_measures/LMM_<measurement>_*.csv
-# and the figures in reports/figures/repeated_measures/LMM_<measurement>_*.png. Uses the R package nlme.
+# and the figures in reports/figures/repeated_measures/LMM_<measurement>_*.png, in the style of
+# src/spatio_temporal_myocardinal_changes_ct/plot_style.R. Uses the R package nlme.
 # e.g. Rscript repeated_measures/LMM.R --measurement lvm_g --aorta-exclusion-mm 0 --dropouts
 #######################################################################################################################
 suppressPackageStartupMessages(library(nlme))
@@ -180,36 +181,57 @@ ancova <- function(data) {
 
 #' Plot of the model estimated means with 95% confidence intervals per examination, LVH class and sex.
 #'
-#' One panel per sex with a line per LVH class from CGPS1 to CGPS10, drawn with base R graphics on the open device.
+#' One panel per sex (named in its x label; the y label and legend on the first) with a line per LVH class from CGPS1 to CGPS10, drawn with base R graphics
+#' on the open device in the style of plot_style.R, at the mean baseline age.
 #'
 #' @param means Data frame with time, LVH, sex, estimate, ci_low and ci_high.
 #' @param measurement Name of the measurement for the axis label.
 means_plot <- function(means, measurement) {
-  colours <- c("No LVH" = "#1f77b4", "LVH" = "#d62728")
+  colours <- c("No LVH" = NORMAL_COLOR, "LVH" = FLAGGED_COLOR)
   offsets <- c("No LVH" = -0.04, "LVH" = 0.04)
   ylim <- range(means$ci_low, means$ci_high)
   ylim[2] <- ylim[2] + 0.25 * diff(ylim)
-  par(mfrow = c(1, length(SEX_LEVELS)), mar = c(3, 4.5, 2, 1), oma = c(0, 0, 3.5, 0))
+  style_par(mfrow = c(1, length(SEX_LEVELS)), mar = c(4.5, 4.5, 0.5, 0.5))
   for (sex in SEX_LEVELS) {
-    plot(NA, xlim = c(-0.3, 1.3), ylim = ylim, xaxt = "n", xlab = "", ylab = measurement, main = sex)
+    first <- sex == SEX_LEVELS[1]
+    plot(NA, xlim = c(-0.3, 1.3), ylim = ylim, xaxt = "n", xlab = sex,
+         ylab = if (first) sprintf("%s (LMM mean)", measurement) else "")
     axis(1, at = 0:1, labels = DATASETS)
     for (lvh in LVH_LEVELS) {
       group <- means[means$sex == sex & means$LVH == lvh, ]
       group <- group[order(group$time), ]
       x <- group$time + offsets[[lvh]]
+      arrows(x, group$ci_low, x, group$ci_high, angle = 90, code = 3, length = 0.04, col = colours[[lvh]])
       lines(x, group$estimate, col = colours[[lvh]], lwd = 2)
       points(x, group$estimate, col = colours[[lvh]], pch = 16)
-      arrows(x, group$ci_low, x, group$ci_high, angle = 90, code = 3, length = 0.04, col = colours[[lvh]])
     }
-    legend("topleft", legend = LVH_LEVELS, col = colours[LVH_LEVELS], lwd = 2, pch = 16, bty = "n")
+    if (first) {
+      legend("topleft", legend = sprintf("%s, mean (95%% CI)", LVH_LEVELS), col = colours[LVH_LEVELS], lwd = 2,
+             pch = 16, bty = "n", text.col = TEXT_COLOR, cex = LEGEND_SIZE / FONT_SIZE)
+    }
   }
-  mtext(sprintf("LMM estimated means of %s (95%% CI)", measurement), outer = TRUE, line = 2, cex = 1.1, font = 2)
-  mtext("At the mean baseline age; LVH class from the CGPS1 scan", outer = TRUE, line = 0.7, cex = 0.85)
+}
+
+#' Diagnostics of the fit: normalised residuals against the fitted values and their normal Q-Q plot, drawn with base
+#' R graphics on the open device in the style of plot_style.R.
+#'
+#' @param fit Fitted nlme model.
+#' @param measurement Name of the measurement for the axis label of the fitted values.
+diagnostics_plot <- function(fit, measurement) {
+  residuals_fit <- residuals(fit, type = "normalized")
+  style_par(mfrow = c(1, 2), mar = c(4.5, 4.5, 0.5, 0.5))
+  plot(fitted(fit), residuals_fit, pch = 16, cex = 0.5, col = NORMAL_COLOR,
+       xlab = sprintf("Fitted %s", measurement), ylab = "Normalised residual")
+  abline(h = 0, lty = 2, col = MUTED_COLOR)
+  qq <- qqnorm(residuals_fit, plot.it = FALSE)
+  plot(qq, pch = 16, cex = 0.5, col = NORMAL_COLOR, xlab = "Theoretical quantile", ylab = "Normalised residual")
+  qqline(residuals_fit, lty = 2, col = MUTED_COLOR)
 }
 
 if (sys.nframe() == 0) {
   options <- parse_args(commandArgs(trailingOnly = TRUE))
   root <- project_root()
+  source(file.path(root, "src", "spatio_temporal_myocardinal_changes_ct", "plot_style.R"))
   measurement <- options$measurement
 
   links_path <- file.path(root, "df", "CGPS1_CGPS10_links.csv")
@@ -285,13 +307,7 @@ if (sys.nframe() == 0) {
   invisible(dev.off())
 
   png(file.path(figure_folder, sprintf("%s_diagnostics.png", prefix)), width = 2400, height = 1200, res = 300)
-  par(mfrow = c(1, 2))
-  residuals_fit <- residuals(fit, type = "normalized")
-  plot(fitted(fit), residuals_fit, pch = 16, cex = 0.4, xlab = "Fitted", ylab = "Normalised residual",
-       main = "Residuals vs fitted")
-  abline(h = 0, lty = 2)
-  qqnorm(residuals_fit, pch = 16, cex = 0.4, main = "Normal Q-Q of the residuals")
-  qqline(residuals_fit)
+  diagnostics_plot(fit, measurement)
   invisible(dev.off())
   cat(sprintf("Figures saved to: %s/%s_{means,diagnostics}.png\n", figure_folder, prefix))
 }

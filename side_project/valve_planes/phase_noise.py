@@ -30,10 +30,11 @@ import pandas as pd
 import SimpleITK as sitk
 import typer
 from dotenv import load_dotenv
+from matplotlib.ticker import MultipleLocator
 
 from valve import REPO_ROOT, console, load_paths
 from valve_planes import find_scans, resolve_segmentation
-from valve_plots import INK_MUTED, INK_SECONDARY, SERIES, plt
+from valve_plots import INK_MUTED, SERIES, plt
 
 CHAMBERS = {"lv": 3, "la": 2}
 SCAN_ID = re.compile(r"(?P<patient_id>CFA-2_\d+)_(?P<phase_pct>\d+(?:\.\d+)?)%?")
@@ -111,32 +112,32 @@ def plot_noise(table: pd.DataFrame, path: Path) -> None:
     """
     grid = table[(table["series"] == "grid") & table["lv_sd_hu"].notna()]
     best = table[(table["series"] == "best") & table["lv_sd_hu"].notna()]
-    fig, ax = plt.subplots(figsize=(8, 4.6))
+    fig, ax = plt.subplots(figsize=(9, 5), layout="constrained")
     for _, rows in grid.groupby("patient_id"):
         rows = rows.sort_values("phase_pct")
         ax.plot(rows["phase_pct"], rows["lv_sd_hu"], color=INK_MUTED, lw=0.8, alpha=0.5)
     median = grid.groupby("phase_pct")["lv_sd_hu"].median()
     ax.plot(
-        median.index, median.to_numpy(), color=SERIES[0], lw=2.5, marker="o", ms=4, label="median, grid phases (1 mm)"
+        median.index, median.to_numpy(), color=SERIES[0], lw=2.5, marker="o", ms=5, label="Median, grid phases (1 mm)"
     )
     if len(best):
         ax.scatter(
             best["phase_pct"],
             best["lv_sd_hu"],
-            s=40,
+            s=50,
             facecolors="none",
             edgecolors=SERIES[1],
-            lw=1.3,
-            label="best phase (high-res)",
+            lw=1.5,
+            label="Best phase (high-res)",
             zorder=3,
         )
-    ax.plot([], [], color=INK_MUTED, lw=0.8, label="one patient")
-    ax.set(xlabel="Point in the R-R interval (%)", ylabel="SD of HU in the LV blood pool", xlim=(-2.5, 100))
-    ax.set_title(f"Image noise over the cardiac cycle ({grid['patient_id'].nunique()} CFA-2 patients)")
-    ax.grid(axis="y", color="#e4e3df", lw=0.6)
-    ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1.01, 1.0))
-    ax.tick_params(colors=INK_SECONDARY)
-    fig.savefig(path, dpi=160, bbox_inches="tight")
+    ax.plot([], [], color=INK_MUTED, lw=0.8, label=f"One patient (n = {grid['patient_id'].nunique()})")
+    ax.set(xlabel="Point in the R-R interval (%)", ylabel="SD in the LV blood pool (HU)", xlim=(-2.5, 100))
+    ax.set_ylim(bottom=0)
+    ax.xaxis.set_major_locator(MultipleLocator(10))
+    ax.grid(axis="y")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0))
+    fig.savefig(path)
     plt.close(fig)
 
 

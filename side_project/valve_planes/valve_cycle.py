@@ -31,12 +31,12 @@ from dotenv import load_dotenv
 from matplotlib.patches import Patch
 
 from valve import REPO_ROOT, console, load_paths
-from valve_plots import BLUE_RAMP, INK_MUTED, INK_SECONDARY, SERIES, plt
+from valve_plots import FONT_SIZE, INK_MUTED, INK_SECONDARY, SERIES, SURFACE, light, plt
 
 VALVES = ("aortic", "mitral")
 SCAN_ID = r"(?P<patient_id>CFA-2_\d+)_(?P<phase_pct>\d{2})"
 CYCLE_FOLDER = "cycle"
-STATE_COLORS = {"open": BLUE_RAMP[5], "closed": "#e4e3df", "failed": "white"}
+STATE_COLORS = {"open": INK_MUTED, "closed": light(INK_MUTED, 0.75), "failed": SURFACE}
 FILMSTRIP_VIEWS = ("en_face", "long_axis_a")
 
 app = typer.Typer(help=__doc__.splitlines()[0], add_completion=False)
@@ -117,12 +117,11 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
         best: The patient's best-phase row of ``volume_curves.csv`` (``phase_pct``, ``lv_volume_ml``), or ``None``.
         path: Output PNG.
     """
-    patient_id = phases["patient_id"].iloc[0]
     fig, (ax, strip) = plt.subplots(
-        2, 1, figsize=(8, 5.2), sharex=True, gridspec_kw={"height_ratios": [4, 1], "hspace": 0.08}
+        2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [4, 1]}, layout="constrained"
     )
     for column, name, color in (("lv_volume_ml", "LV", SERIES[0]), ("la_volume_ml", "LA", SERIES[1])):
-        ax.plot(phases["phase_pct"], phases[column], color=color, lw=2, marker="o", ms=4, label=f"{name} blood pool")
+        ax.plot(phases["phase_pct"], phases[column], color=color, lw=2, marker="o", ms=5, label=f"{name} blood pool")
     if best is not None:
         ax.scatter(
             best["phase_pct"],
@@ -144,12 +143,12 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
                 textcoords="offset points",
                 ha="center",
                 color=INK_SECONDARY,
-                fontsize=9,
+                fontsize=FONT_SIZE,
             )
-    ax.set(ylabel="Volume (ml)")
-    ax.set_title(f"{patient_id}: blood pool volume and valves over the R-R interval", pad=28)
-    ax.grid(axis="y", color="#e4e3df", lw=0.6)
-    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, fontsize=8, borderaxespad=0.3)
+    ax.set(ylabel="Volume (mL)")
+    ax.set_ylim(bottom=0)
+    ax.grid(axis="y")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0))
 
     for row, valve in enumerate(VALVES):
         for _, phase in phases.iterrows():
@@ -160,7 +159,7 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
                     5,
                     0.9,
                     facecolor=STATE_COLORS[state],
-                    edgecolor=INK_MUTED if state == "failed" else "white",
+                    edgecolor=INK_MUTED if state == "failed" else SURFACE,
                     lw=1,
                     hatch="///" if state == "failed" else None,
                 )
@@ -180,12 +179,12 @@ def plot_cycle(phases: pd.DataFrame, best: Optional[pd.Series], path: Path) -> N
             facecolor=STATE_COLORS[state],
             edgecolor=INK_MUTED if state == "failed" else "none",
             hatch="///" if state == "failed" else None,
-            label=state,
+            label=f"Valve {state}" if state != "failed" else "Not classified",
         )
         for state in STATE_COLORS
     ]
-    strip.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize=8, handlelength=1.2)
-    fig.savefig(path, dpi=160, bbox_inches="tight")
+    strip.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.1), handlelength=1.2)
+    fig.savefig(path)
     plt.close(fig)
 
 
@@ -193,7 +192,7 @@ def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tu
     """Plot the valve-plane images of every phase of one patient in a row per valve and view, with the classification.
 
     The images are the PNGs that ``valve.py classify`` saved with the valve planes (``<scan>_<valve>_<view>.png``),
-    i.e. what the classifier's crops are centred on. The column titles give the phase and mark ED and ES (largest and
+    i.e. what the classifier's crops are centred on. The column labels give the phase and mark ED and ES (largest and
     smallest LV volume); under the views of each valve a row of cells shows the classification.
 
     Args:
@@ -219,7 +218,7 @@ def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tu
     fig, axes = plt.subplots(
         len(rows),
         n_columns,
-        figsize=(0.95 * n_columns + 1.2, sum(ratios) * 0.95 + 0.8),
+        figsize=(1.3 * n_columns + 1.8, sum(ratios) * 1.3 + 1.0),
         gridspec_kw={"height_ratios": ratios, "hspace": 0.06, "wspace": 0.04},
         squeeze=False,
     )
@@ -227,7 +226,8 @@ def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tu
     for column, (_, phase) in enumerate(phases.iterrows()):
         scan_id = f"{patient_id}_{phase['phase_pct']:02.0f}"
         mark = marks.get(phase["phase_pct"])
-        axes[0, column].set_title(f"{phase['phase_pct']:g}%" + (f"\n{mark}" if mark else ""), fontsize=8, loc="center")
+        axes[0, column].xaxis.set_label_position("top")
+        axes[0, column].set_xlabel(f"{phase['phase_pct']:g}%" + (f"\n{mark}" if mark else ""), fontsize=FONT_SIZE)
         for row, (valve, view) in enumerate(rows):
             ax = axes[row, column]
             ax.set_xticks([])
@@ -241,9 +241,9 @@ def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tu
                     state,
                     ha="center",
                     va="center",
-                    fontsize=6.5,
+                    fontsize=FONT_SIZE,
                     transform=ax.transAxes,
-                    color="white" if state == "open" else INK_SECONDARY,
+                    color=SURFACE if state == "open" else INK_SECONDARY,
                 )
                 for spine in ax.spines.values():
                     spine.set_visible(False)
@@ -254,23 +254,29 @@ def plot_filmstrip(phases: pd.DataFrame, planes_dir: Path, path: Path, views: tu
                 found += 1
             else:
                 ax.text(
-                    0.5, 0.5, "missing", ha="center", va="center", fontsize=6.5, transform=ax.transAxes, color=INK_MUTED
+                    0.5,
+                    0.5,
+                    "missing",
+                    ha="center",
+                    va="center",
+                    fontsize=FONT_SIZE,
+                    transform=ax.transAxes,
+                    color=INK_MUTED,
                 )
             for spine in ax.spines.values():
-                spine.set_edgecolor(INK_MUTED if mark else "white")
+                spine.set_edgecolor(INK_MUTED if mark else SURFACE)
     for row, (valve, view) in enumerate(rows):
         label = "prediction" if view == "state" else view.replace("_", " ")
         axes[row, 0].set_ylabel(
             f"{valve.capitalize()}\n{label}",
-            fontsize=8,
+            fontsize=FONT_SIZE,
             rotation=0,
             ha="right",
             va="center",
             labelpad=6,
             color=INK_SECONDARY,
         )
-    fig.suptitle(f"{patient_id}: valve planes over the R-R interval", x=0.01, ha="left", fontsize=11, fontweight="bold")
-    fig.savefig(path, dpi=130, bbox_inches="tight")
+    fig.savefig(path)
     plt.close(fig)
     return found
 

@@ -97,7 +97,7 @@
     `uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_ct_quality.csv --dry-run` (then without
     `--dry-run`) removes like the non-diastasis links.
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
-    spaghetti plots (one for women, one for men) are made with
+    spaghetti plot (women and men side by side in one figure, `spaghetti_<measurement>.png`) is made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
     `df/CGPS1_CGPS10_links.csv` (from `comparative_analysis/compare.py`, which also adds the point in the R-R interval
     of each scan from the series descriptions in `COMPARISON_DATA_FILE`; a paired t-test of the two
@@ -296,8 +296,11 @@ never a hex value, a named colour (`"red"`, `"tab:blue"`, `"k"`) or a matplotlib
     `DIVERGING_CMAP` (blue below zero, vermilion above, limits symmetric around zero, `Normalize(-vmax, vmax)`), and
     magnitudes such as thickness, distances or shares `SEQUENTIAL_CMAP` (white to blue). No rainbow maps (`jet`,
     `viridis`) and no `Blues`, `Reds` or `RdBu_r`. CT images stay `gray`.
-* Figures made in R use the same hex values, copied from `plot_style.py` (`HUES`, `MUTED_COLOR`, and
-    `colorRampPalette(DIVERGING_COLORS)` or `colorRampPalette(SEQUENTIAL_COLORS)` for the maps).
+* Figures made in R `source()` `src/spatio_temporal_myocardinal_changes_ct/plot_style.R`, which has the same hex values
+    and font sizes as `plot_style.py` (`tests/test_plot_style.py` checks that they agree, so change both files), a
+    `light()` and `style_par()` for base graphics (call it after opening the device); use
+    `colorRampPalette(DIVERGING_COLORS)` or `colorRampPalette(SEQUENTIAL_COLORS)` for the maps
+    (`repeated_measures/LMM.R` and `correlation_matrix.R` are examples).
 * When a colour is added or changed, check it for colour-blind readers before using it (adjacent pairs of `PALETTE`
     and all pairs of `PALETTE[:3]`, e.g. with the `validate_palette` script of the dataviz skill) and update the
     numbers in the docstring of `plot_style.py`.

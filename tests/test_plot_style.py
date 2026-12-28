@@ -1,4 +1,7 @@
 """Tests for the shared plot style."""
+import re
+from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -6,6 +9,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import to_hex, to_rgb  # noqa: E402
 
+from spatio_temporal_myocardinal_changes_ct import plot_style  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     ALL_COLOR,
     BACKGROUND,
@@ -79,3 +83,24 @@ def test_sequential_cmap_gets_darker() -> None:
 def test_cmaps_draw_missing_values_grey() -> None:
     for cmap in (DIVERGING_CMAP, SEQUENTIAL_CMAP):
         assert to_hex(cmap(np.nan)) == MISSING_COLOR
+
+
+def test_r_style_has_the_same_colours_and_sizes() -> None:
+    """plot_style.R copies the hex values and font sizes of plot_style.py, so R figures match the Python ones."""
+    text = (Path(plot_style.__file__).with_suffix(".R")).read_text(encoding="utf-8")
+
+    def r_vector(name: str) -> list[str]:
+        block = re.search(rf"^{name} <- c\((.*?)\)", text, re.S | re.M).group(1)
+        return re.findall(r'"(#[0-9a-f]{6})"', block)
+
+    def r_value(name: str) -> str:
+        return re.search(rf'^{name} <- "?([^"\n]+)"?$', text, re.M).group(1)
+
+    assert r_vector("HUES") == list(HUES.values())
+    assert re.findall(r"^\s+(\w+) = \"#", text.split("HUES <- c(")[1].split(")")[0], re.M) == list(HUES)
+    assert r_vector("DIVERGING_COLORS") == plot_style.DIVERGING_COLORS
+    assert r_vector("SEQUENTIAL_COLORS") == plot_style.SEQUENTIAL_COLORS
+    for name in ("BACKGROUND", "TEXT_COLOR", "MUTED_COLOR", "AXIS_COLOR", "GRID_COLOR", "MISSING_COLOR"):
+        assert r_value(name) == getattr(plot_style, name)
+    for name in ("FONT_SIZE", "LABEL_SIZE", "TICK_SIZE", "LEGEND_SIZE"):
+        assert int(r_value(name)) == getattr(plot_style, name)

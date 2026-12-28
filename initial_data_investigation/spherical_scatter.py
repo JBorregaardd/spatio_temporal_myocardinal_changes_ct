@@ -13,8 +13,10 @@ import matplotlib.pyplot as plt
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import PALETTE, apply_style  # noqa: E402
 
 STATISTICS_CSV = os.path.join("statistics", "statistics_patient_summary.csv")
 
@@ -26,20 +28,16 @@ def plot_sphericity_vs_lvdvi(data: pd.DataFrame, output_path: str) -> None:
         data: One row per patient with ``LVDVI`` and ``Sphericity_index``.
         output_path: Where to save the figure.
     """
-    fig, ax = plt.subplots(figsize=(9, 7))
-    ax.scatter(data["LVDVI"], data["Sphericity_index"], color="tab:blue", alpha=0.7)
-
-    ax.set_xlabel("LVDVI (mL/m²)", fontsize=16)
-    ax.set_ylabel("Volumetric sphericity index", fontsize=16)
-    ax.set_title(f"LV sphericity vs. LVDVI (n = {len(data)})", fontsize=18)
-    ax.tick_params(axis="both", labelsize=14)
-
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=300)
+    fig, ax = plt.subplots(figsize=(7, 5.5), layout="constrained")
+    ax.scatter(data["LVDVI"], data["Sphericity_index"], color=PALETTE[0], alpha=0.6, s=20, linewidths=0)
+    ax.set_xlabel(f"LVDVI (mL/m²; n = {len(data)} patients)")
+    ax.set_ylabel("Volumetric sphericity index")
+    fig.savefig(output_path)
     plt.close(fig)
 
 
 if __name__ == "__main__":
+    apply_style()
     root, _ = load_environment()
 
     parser = argparse.ArgumentParser(description="Plot the LV sphericity index against LVDVI.")
