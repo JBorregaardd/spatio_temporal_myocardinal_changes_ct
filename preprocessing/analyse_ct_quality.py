@@ -142,7 +142,7 @@ def plot_exclusion(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float
         cnr_threshold: CNR threshold used for exclusion.
         out_path: Path of the saved figure.
     """
-    fig, ax = plt.subplots(figsize=(6, 6), layout="constrained")
+    fig, ax = plt.subplots(figsize=(4.5, 4.5), layout="constrained")
     draw_exclusion_scatter(ax, flagged, k_threshold, cnr_threshold)
     fig.savefig(out_path)
     plt.close(fig)
