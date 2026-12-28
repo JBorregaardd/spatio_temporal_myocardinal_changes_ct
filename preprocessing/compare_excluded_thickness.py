@@ -46,9 +46,18 @@ from scipy.stats import mannwhitneyu  # noqa: E402
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "repeated_measures", "bullseye"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from bullseye_segment_delta import WALL_SEGMENTS, draw_bullseye  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    ALL_COLOR,
+    FLAGGED_COLOR,
+    GRID_COLOR,
+    NORMAL_COLOR,
+    TEXT_COLOR,
+    apply_style,
+)
 
 SEPTAL_SEGMENTS = [2, 3, 8, 9, 14]
 PATIENT_METRICS = [
@@ -63,10 +72,7 @@ PATIENT_METRICS = [
 ]
 THICKNESS_MEASURES = {"median_thickness": "Median", "max_thickness": "Maximum"}
 GROUPS = {"All": None, "Kept": False, "Excluded": True}
-GROUP_COLORS = {"All": "#7a7974", "Kept": "#2a78d6", "Excluded": "#eb6834"}
-INK_COLOR = "#3d3d3a"
-GRID_COLOR = "#e4e3dd"
-SEPTUM_COLOR = "#f1f0ec"
+GROUP_COLORS = {"All": ALL_COLOR, "Kept": NORMAL_COLOR, "Excluded": FLAGGED_COLOR}
 BULLSEYE_MEASURE = "max_thickness"
 SEX_NAMES = {0: "male", 1: "female", 0.0: "male", 1.0: "female"}
 SEX_TITLES = {"female": "Women", "male": "Men"}
@@ -126,47 +132,43 @@ def patient_comparison(patients: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame([{"metric": metric, **compare_groups(patients, metric)} for metric in PATIENT_METRICS])
 
 
-def plot_segments(comparison: pd.DataFrame, measure: str, title: str, out_path: str) -> None:
-    """Mean thickness ± one standard deviation per segment for all, kept and excluded scans.
+def plot_segments(comparison: pd.DataFrame, measure: str, out_path: str) -> None:
+    """Mean thickness ± one standard deviation per segment for all, kept and excluded scans, in the repo's plot style.
+
+    The style is applied to this figure only, so the bullseye keeps its own look.
 
     Args:
         comparison: Table from ``segment_comparison``.
         measure: Name of the thickness measure for the y-axis label, e.g. ``"Maximum"``.
-        title: Figure title.
         out_path: Path of the saved figure.
     """
-    fig, ax = plt.subplots(figsize=(14, 5))
-    x = comparison["segment"].to_numpy()
-    for segment in SEPTAL_SEGMENTS:
-        ax.axvspan(segment - 0.45, segment + 0.45, color=SEPTUM_COLOR, zorder=0)
+    with plt.rc_context():
+        apply_style()
+        fig, ax = plt.subplots(figsize=(12, 5.5), layout="constrained")
+        x = comparison["segment"].to_numpy()
+        for index, segment in enumerate(SEPTAL_SEGMENTS):
+            ax.axvspan(segment - 0.45, segment + 0.45, color=GRID_COLOR, linewidth=0, zorder=0,
+                       label="Septal segment" if index == 0 else None)
 
-    offsets = {"All": -0.22, "Kept": 0.0, "Excluded": 0.22}
-    for group, color in GROUP_COLORS.items():
-        key = group.lower()
-        n = int(comparison[f"n_{key}"].max())
-        ax.errorbar(x + offsets[group], comparison[f"mean_{key}"], yerr=comparison[f"std_{key}"], fmt="o",
-                    color=color, markersize=7, markeredgecolor="white", elinewidth=2, capsize=0,
-                    label=f"{group} (n = {n})")
+        offsets = {"All": -0.22, "Kept": 0.0, "Excluded": 0.22}
+        for group, color in GROUP_COLORS.items():
+            key = group.lower()
+            n = int(comparison[f"n_{key}"].max())
+            ax.errorbar(x + offsets[group], comparison[f"mean_{key}"], yerr=comparison[f"std_{key}"], fmt="o",
+                        color=color, markersize=6, elinewidth=2, capsize=0, label=f"{group}, mean ± SD (n = {n})")
 
-    for _, row in comparison[comparison["p_value"] < 0.05].iterrows():
-        top = max(row["mean_kept"] + row["std_kept"], row["mean_excluded"] + row["std_excluded"])
-        ax.text(row["segment"], top + 0.3, "*", ha="center", color=INK_COLOR, fontsize=14)
+        significant = comparison[comparison["p_value"] < 0.05]
+        if not significant.empty:
+            tops = [significant[f"mean_{key}"] + significant[f"std_{key}"] for key in ("all", "kept", "excluded")]
+            ax.plot(significant["segment"], np.max(tops, axis=0) + 0.5, linestyle="none", marker="*", markersize=9,
+                    color=TEXT_COLOR, label="p < 0.05, kept vs excluded (Mann-Whitney U, uncorrected)")
 
-    ax.set_xticks(x, [f"{s}\nseptum" if s in SEPTAL_SEGMENTS else str(s) for s in x])
-    ax.set(xlabel="AHA segment", ylabel=f"{measure} wall thickness (mm), mean ± SD", title=title)
-    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID_COLOR)
-    ax.tick_params(colors=INK_COLOR)
-    ax.legend(frameon=False, loc="upper right", ncols=3)
-    ax.text(0.0, -0.2, "* p < 0.05, kept vs excluded (Mann-Whitney U, uncorrected)", transform=ax.transAxes,
-            color=INK_COLOR, fontsize=9)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
-    plt.close(fig)
+        ax.set_xticks(x)
+        ax.set(xlabel="AHA segment", ylabel=f"{measure} wall thickness (mm)")
+        ax.set_ylim(bottom=0)
+        fig.legend(loc="outside lower center", ncols=3)
+        fig.savefig(out_path)
+        plt.close(fig)
 
 
 def plot_difference_bullseye(panels: dict[str, pd.DataFrame], measure: str, title: str, out_path: str) -> None:
@@ -283,8 +285,7 @@ def main() -> None:
         segment_path = os.path.join(table_dir, f"{name}_{value}_per_segment_by_quality.csv")
         figure_path = os.path.join(figure_dir, f"{name}_{value}_by_quality.png")
         segment_table.to_csv(segment_path, index=False)
-        plot_segments(segment_table, measure,
-                      f"{measure} wall thickness per segment, {name}: all vs kept vs excluded scans", figure_path)
+        plot_segments(segment_table, measure, figure_path)
         saved += [segment_path, figure_path]
         if value == BULLSEYE_MEASURE:
             bullseye_path = os.path.join(figure_dir, f"{name}_{value}_bullseye_by_quality.png")

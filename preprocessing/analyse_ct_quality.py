@@ -27,19 +27,27 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.ticker import MaxNLocator, MultipleLocator  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import load_environment  # noqa: E402
+from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    ALL_COLOR,
+    FLAGGED_COLOR,
+    MUTED_COLOR,
+    NORMAL_COLOR,
+    apply_style,
+    light,
+)
 
 K_THRESHOLD = 1
 CNR_THRESHOLD = 5.0
 
-KEPT_COLOR = "#2a78d6"
-EXCLUDED_COLOR = "#eb6834"
-INK_COLOR = "#3d3d3a"
-GRID_COLOR = "#e4e3dd"
+K_LINE = {"color": MUTED_COLOR, "linestyle": "--", "linewidth": 1.5}
+CNR_LINE = {"color": MUTED_COLOR, "linestyle": ":", "linewidth": 1.8}
 
 
 def add_exclusion_flags(
@@ -92,15 +100,9 @@ def exclusion_summary(flagged: pd.DataFrame, k_only: bool = False) -> pd.DataFra
     return pd.DataFrame({"n": counts, "percent": (100 * counts / len(flagged)).round(1)})
 
 
-def style_axis(ax: plt.Axes) -> None:
-    """Recessive grid and spines, matching the ink colour of the labels."""
-    ax.grid(axis="y", color=GRID_COLOR, linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID_COLOR)
-    ax.tick_params(colors=INK_COLOR)
+def legend_below(ax: plt.Axes) -> None:
+    """Legend of one panel, centred below its x label so it covers no data."""
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17))
 
 
 def draw_exclusion_scatter(ax: plt.Axes, flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float) -> None:
@@ -112,34 +114,30 @@ def draw_exclusion_scatter(ax: plt.Axes, flagged: pd.DataFrame, k_threshold: int
         k_threshold: k threshold used for exclusion.
         cnr_threshold: CNR threshold used for exclusion.
     """
-    for excluded, color, label in ((False, KEPT_COLOR, "Kept"), (True, EXCLUDED_COLOR, "Excluded")):
+    for excluded, color, label in ((False, NORMAL_COLOR, "Kept"), (True, FLAGGED_COLOR, "Excluded")):
         group = flagged[flagged["excluded"] == excluded]
-        ax.scatter(group["k"], group["cnr"], s=40, color=color, edgecolor="white", linewidth=1,
+        ax.scatter(group["k"], group["cnr"], s=24, color=color, alpha=0.6, linewidths=0,
                    label=f"{label} (n = {len(group)})")
-    ax.axvline(k_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
-    ax.axhline(cnr_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
-    ax.set(xlabel="k", ylabel="CNR", title="Exclusion per scan")
-    ax.legend(frameon=False, loc="upper right")
-    style_axis(ax)
+    ax.axvline(k_threshold, label=f"k threshold ({k_threshold})", **K_LINE)
+    ax.axhline(cnr_threshold, label=f"CNR threshold ({cnr_threshold:g})", **CNR_LINE)
+    ax.set(xlabel="k (of 100 t-tests)", ylabel="Contrast-to-noise ratio (CNR)")
+    ax.xaxis.set_major_locator(MultipleLocator(20))
+    ax.yaxis.set_major_locator(MaxNLocator(steps=[1, 2, 5, 10], integer=True))
+    legend_below(ax)
 
 
-def plot_exclusion(
-    flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, dataset: str, out_path: str
-) -> None:
+def plot_exclusion(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, out_path: str) -> None:
     """Save the k-vs-CNR exclusion scatter plot on its own.
 
     Args:
         flagged: Table from ``add_exclusion_flags``.
         k_threshold: k threshold used for exclusion.
         cnr_threshold: CNR threshold used for exclusion.
-        dataset: Dataset name shown in the title.
         out_path: Path of the saved figure.
     """
-    fig, ax = plt.subplots(figsize=(6, 4.8))
+    fig, ax = plt.subplots(figsize=(6, 6), layout="constrained")
     draw_exclusion_scatter(ax, flagged, k_threshold, cnr_threshold)
-    ax.set_title(f"Exclusion per scan for {dataset}")
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+    fig.savefig(out_path)
     plt.close(fig)
 
 
@@ -152,32 +150,26 @@ def plot_quality(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, 
         cnr_threshold: CNR threshold used for exclusion.
         out_path: Path of the saved figure.
     """
-    fig, (ax_k, ax_cnr, ax_scatter) = plt.subplots(1, 3, figsize=(16, 4.8))
-    edgecolor = "white"
+    fig, (ax_k, ax_cnr, ax_scatter) = plt.subplots(1, 3, figsize=(15, 6), layout="constrained")
+    bars = {"facecolor": light(ALL_COLOR), "edgecolor": ALL_COLOR, "linewidth": 1}
 
     k_bins = np.concatenate([[0, 1], np.arange(6, 102, 5)])
-    ax_k.hist(flagged["k"], bins=k_bins, color=KEPT_COLOR, edgecolor=edgecolor, linewidth=1)
-    ax_k.axvline(k_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
     n_zero = int((flagged["k"] == 0).sum())
-    ax_k.text(k_threshold + 2, n_zero, f"k = 0: {n_zero} scans\nthreshold k ≥ {k_threshold}", color=INK_COLOR,
-              va="top")
-    ax_k.set(xlabel="k (t-tests with no RV–myocardium difference, of 100)", ylabel="Number of scans",
-             title="RV contrast")
+    ax_k.hist(flagged["k"], bins=k_bins, label=f"All scans (n = {len(flagged)}; k = 0: {n_zero})", **bars)
+    ax_k.axvline(k_threshold, label=f"k threshold ({k_threshold})", **K_LINE)
+    ax_k.set(xlabel="k (of 100 t-tests, no RV–myocardium difference)", ylabel="Number of scans")
+    ax_k.xaxis.set_major_locator(MultipleLocator(20))
 
     cnr_bins = np.arange(np.floor(flagged["cnr"].min()) - 1, np.ceil(flagged["cnr"].max()) + 0.5, 0.5)
-    ax_cnr.hist(flagged["cnr"], bins=cnr_bins, color=KEPT_COLOR, edgecolor=edgecolor, linewidth=2)
-    ax_cnr.axvline(cnr_threshold, color=INK_COLOR, linestyle="--", linewidth=1.5)
-    ax_cnr.text(cnr_threshold + 0.1, ax_cnr.get_ylim()[1] * 0.95, f"CNR < {cnr_threshold:g}", color=INK_COLOR,
-                va="top")
-    ax_cnr.set(xlabel="Contrast-to-noise ratio (aorta core vs myocardium)", ylabel="Number of scans",
-               title="Image quality")
-
-    draw_exclusion_scatter(ax_scatter, flagged, k_threshold, cnr_threshold)
+    ax_cnr.hist(flagged["cnr"], bins=cnr_bins, label=f"All scans (n = {len(flagged)})", **bars)
+    ax_cnr.axvline(cnr_threshold, label=f"CNR threshold ({cnr_threshold:g})", **CNR_LINE)
+    ax_cnr.set(xlabel="CNR (aorta core vs myocardium)", ylabel="Number of scans")
+    ax_cnr.xaxis.set_major_locator(MaxNLocator(steps=[1, 2, 5, 10], integer=True))
 
     for ax in (ax_k, ax_cnr):
-        style_axis(ax)
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=200)
+        legend_below(ax)
+    draw_exclusion_scatter(ax_scatter, flagged, k_threshold, cnr_threshold)
+    fig.savefig(out_path)
     plt.close(fig)
 
 
@@ -196,6 +188,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     """Print the analysis and save the figure and exclusion table."""
+    apply_style()
     args = parse_args()
     root, _ = load_environment()
     table_dir = os.path.join(root, "df", "preprocessing")
@@ -232,7 +225,7 @@ def main() -> None:
     figure_path = os.path.join(figure_dir, f"{args.dataset}_ct_quality{suffix}.png")
     plot_quality(flagged, args.k_threshold, args.cnr_threshold, figure_path)
     exclusion_figure_path = os.path.join(figure_dir, f"{args.dataset}_ct_quality_exclusion{suffix}.png")
-    plot_exclusion(flagged, args.k_threshold, args.cnr_threshold, args.dataset, exclusion_figure_path)
+    plot_exclusion(flagged, args.k_threshold, args.cnr_threshold, exclusion_figure_path)
     print(f"\nExclusion table: {table_path}\nFigures: {figure_path}, {exclusion_figure_path}")
 
 
