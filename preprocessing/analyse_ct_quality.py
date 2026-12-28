@@ -37,8 +37,10 @@ from pipeline import load_environment  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     ALL_COLOR,
     FLAGGED_COLOR,
+    FONT_SIZE,
     MUTED_COLOR,
     NORMAL_COLOR,
+    TEXT_COLOR,
     apply_style,
     light,
 )
@@ -46,8 +48,7 @@ from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
 K_THRESHOLD = 1
 CNR_THRESHOLD = 5.0
 
-K_LINE = {"color": MUTED_COLOR, "linestyle": "--", "linewidth": 1.5}
-CNR_LINE = {"color": MUTED_COLOR, "linestyle": ":", "linewidth": 1.8}
+THRESHOLD_LINE = {"color": MUTED_COLOR, "linestyle": "--", "linewidth": 1.5}
 
 
 def add_exclusion_flags(
@@ -108,6 +109,8 @@ def legend_below(ax: plt.Axes) -> None:
 def draw_exclusion_scatter(ax: plt.Axes, flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float) -> None:
     """Scatter plot of k against CNR per scan, coloured by the exclusion decision, with the thresholds marked.
 
+    The threshold lines are labelled next to the lines and the legend sits in the upper right corner.
+
     Args:
         ax: Axis to draw on.
         flagged: Table from ``add_exclusion_flags``.
@@ -118,12 +121,16 @@ def draw_exclusion_scatter(ax: plt.Axes, flagged: pd.DataFrame, k_threshold: int
         group = flagged[flagged["excluded"] == excluded]
         ax.scatter(group["k"], group["cnr"], s=24, color=color, alpha=0.6, linewidths=0,
                    label=f"{label} (n = {len(group)})")
-    ax.axvline(k_threshold, label=f"k threshold ({k_threshold})", **K_LINE)
-    ax.axhline(cnr_threshold, label=f"CNR threshold ({cnr_threshold:g})", **CNR_LINE)
+    ax.axvline(k_threshold, **THRESHOLD_LINE)
+    ax.axhline(cnr_threshold, **THRESHOLD_LINE)
+    text = {"fontsize": FONT_SIZE, "color": TEXT_COLOR}
+    ax.text(k_threshold, 0.99, f" k = {k_threshold}", transform=ax.get_xaxis_transform(), ha="left", va="top", **text)
+    ax.text(0.99, cnr_threshold, f"CNR = {cnr_threshold:g}", transform=ax.get_yaxis_transform(), ha="right",
+            va="bottom", **text)
     ax.set(xlabel="k (of 100 t-tests)", ylabel="Contrast-to-noise ratio (CNR)")
     ax.xaxis.set_major_locator(MultipleLocator(20))
     ax.yaxis.set_major_locator(MaxNLocator(steps=[1, 2, 5, 10], integer=True))
-    legend_below(ax)
+    ax.legend(loc="upper right")
 
 
 def plot_exclusion(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, out_path: str) -> None:
@@ -156,13 +163,13 @@ def plot_quality(flagged: pd.DataFrame, k_threshold: int, cnr_threshold: float, 
     k_bins = np.concatenate([[0, 1], np.arange(6, 102, 5)])
     n_zero = int((flagged["k"] == 0).sum())
     ax_k.hist(flagged["k"], bins=k_bins, label=f"All scans (n = {len(flagged)}; k = 0: {n_zero})", **bars)
-    ax_k.axvline(k_threshold, label=f"k threshold ({k_threshold})", **K_LINE)
+    ax_k.axvline(k_threshold, label=f"k threshold ({k_threshold})", **THRESHOLD_LINE)
     ax_k.set(xlabel="k (of 100 t-tests, no RV–myocardium difference)", ylabel="Number of scans")
     ax_k.xaxis.set_major_locator(MultipleLocator(20))
 
     cnr_bins = np.arange(np.floor(flagged["cnr"].min()) - 1, np.ceil(flagged["cnr"].max()) + 0.5, 0.5)
     ax_cnr.hist(flagged["cnr"], bins=cnr_bins, label=f"All scans (n = {len(flagged)})", **bars)
-    ax_cnr.axvline(cnr_threshold, label=f"CNR threshold ({cnr_threshold:g})", **CNR_LINE)
+    ax_cnr.axvline(cnr_threshold, label=f"CNR threshold ({cnr_threshold:g})", **THRESHOLD_LINE)
     ax_cnr.set(xlabel="CNR (aorta core vs myocardium)", ylabel="Number of scans")
     ax_cnr.xaxis.set_major_locator(MaxNLocator(steps=[1, 2, 5, 10], integer=True))
 
