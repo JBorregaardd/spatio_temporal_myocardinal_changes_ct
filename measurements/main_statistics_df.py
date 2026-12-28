@@ -3,7 +3,7 @@
 # It reads the run folder <output>/<dataset>_<aorta-exclusion-mm> written by main_pipeline.py and saves the results to CSV files in
 # <run folder>/statistics. Thickness and segment volumes come from the run folder, and the LV myocardial volume and mass, the LV blood pool
 # volume and the sphericity index from the TotalSegmentator heart segmentation. Height, weight and BSA come from the metadata file via BSA.py,
-# and the LV mass and blood pool volume are indexed to the BSA (lvm_index_g_m2 = lvm_g / bsa_m2 in g/m^2, LVDVI in mL/m^2).
+# and the LV mass and blood pool volume are indexed to the BSA (LVMI = lvm_g / bsa_m2 in g/m^2, LVDVI in mL/m^2).
 # For CGPS10, set ES_SEGMENTATION_FOLDER to get the end-systolic LV volume and the ejection fraction; patients without an ES segmentation
 # (and CGPS1, which has no ES scans) get NaN. The "ED" scans are mid-diastolic (~75% R-R), so ejection_fraction_mid_diastolic is the raw
 # LVEF(75_35) and ejection_fraction is converted to end-diastole with LVEF = 0.782 * LVEF(75_35) + 20.76.
@@ -74,7 +74,7 @@ PATIENT_FIELDS = [
     "SLR",
     "lvm_volume_ml",
     "lvm_g",
-    "lvm_index_g_m2",
+    "LVMI",
     "lv_blood_pool_volume_ml",
     "Sphericity_index",
     "LVDVI",
@@ -83,7 +83,7 @@ PATIENT_FIELDS = [
     "ejection_fraction",
 ]
 
-DERIVED_PATIENT_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2", "lvm_index_g_m2", "LVDVI"]
+DERIVED_PATIENT_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2", "LVMI", "LVDVI"]
 DERIVED_SEGMENT_FIELDS = ["BSA", "SLVDVI"]
 SEGMENT_CSV = "statistics_thickness_per_segment.csv"
 PATIENT_CSV = "statistics_patient_summary.csv"
@@ -398,7 +398,7 @@ if __name__ == "__main__":
     else:
         demographics = load_demographics(args.dataset)
     patients = patients.merge(demographics, on="patient_id", how="left")
-    patients["lvm_index_g_m2"] = patients["lvm_g"] / patients["bsa_m2"].astype(float)
+    patients["LVMI"] = patients["lvm_g"] / patients["bsa_m2"].astype(float)
     patients["LVDVI"] = patients["lv_blood_pool_volume_ml"] / patients["bsa_m2"].astype(float)
 
     segments = segments.merge(patients[["patient_id", "bsa_m2"]].rename(columns={"bsa_m2": "BSA"}), on="patient_id")

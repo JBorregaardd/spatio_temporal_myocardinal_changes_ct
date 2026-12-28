@@ -90,10 +90,10 @@ def test_load_previous_tables_keeps_ids_and_drops_derived(tmp_path: Path) -> Non
 def test_load_previous_tables_without_a_new_derived_column(tmp_path: Path) -> None:
     write_tables(tmp_path, ["0001"], [10.0])
     patients = pd.read_csv(tmp_path / PATIENT_CSV, dtype={"patient_id": str})
-    patients.drop(columns=["lvm_index_g_m2"]).to_csv(tmp_path / PATIENT_CSV, index=False)
+    patients.drop(columns=["LVMI"]).to_csv(tmp_path / PATIENT_CSV, index=False)
     segments, patients, _ = load_previous_tables(str(tmp_path))
     assert list(patients["patient_id"]) == ["0001"]
-    assert "lvm_g" in patients.columns and "lvm_index_g_m2" not in patients.columns
+    assert "lvm_g" in patients.columns and "LVMI" not in patients.columns
 
 
 def test_load_previous_tables_with_old_columns_is_none(tmp_path: Path) -> None:

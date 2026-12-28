@@ -50,7 +50,7 @@ MEASUREMENTS = {
     "SLR": "Septal-lateral ratio",
     "lvm_volume_ml": "LV myocardium volume (mL)",
     "lvm_g": "LV mass (g)",
-    "lvm_index_g_m2": "LV mass index (g/m²)",
+    "LVMI": "LV mass index (g/m²)",
     "lv_blood_pool_volume_ml": "LV volume, best phase (mL)",
     "LVDVI": "LV volume index (mL/m²)",
     "lv_esv_ml": "LV end-systolic volume (mL)",
@@ -69,7 +69,7 @@ def load_groups(ef_path: Path, summary_path: Path) -> pd.DataFrame:
         summary_path: Patient summary of ``main_statistics_df.py``.
 
     Returns:
-        One row per subject with ``group`` (``low`` or ``normal``), ``sex``, ``lvm_index_g_m2`` and the columns of
+        One row per subject with ``group`` (``low`` or ``normal``), ``sex``, ``LVMI`` and the columns of
         ``MEASUREMENTS``.
     """
     ef = pd.read_csv(ef_path, dtype={"patient_id": str})
@@ -79,7 +79,7 @@ def load_groups(ef_path: Path, summary_path: Path) -> pd.DataFrame:
     summary = summary.drop(columns=[column for column in summary.columns if column in ef.columns and column != "key"])
     table = ef.merge(summary, on="key", how="left")
     table["group"] = np.where(table["low_ef"].astype(bool), "low", "normal")
-    table["lvm_index_g_m2"] = table["lvm_g"] / table["bsa_m2"]
+    table["LVMI"] = table["lvm_g"] / table["bsa_m2"]
     return table
 
 

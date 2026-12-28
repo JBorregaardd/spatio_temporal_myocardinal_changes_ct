@@ -1,6 +1,6 @@
 #################################################################################################################################################
 # This script classifies each CGPS1 (baseline) patient as having left ventricular hypertrophy (LVH) or not from the LV mass index (LVMI):
-# the LV myocardial mass divided by the body surface area, lvm_index_g_m2 = lvm_g / bsa_m2 in g/m^2, from main_statistics_df.py. A patient
+# the LV myocardial mass divided by the body surface area, LVMI = lvm_g / bsa_m2 in g/m^2, from main_statistics_df.py. A patient
 # has LVH when the LVMI is above the threshold of their sex, by default 115 g/m^2 for men and 95 g/m^2 for women (ASE/EACVI 2015, Lang et
 # al.). Patients without an LVMI (no BSA) or sex get no class. Only CGPS1 is classified; the CGPS10 subjects get the class of their CGPS1
 # scan via the links in spaghetti_plot.py.
@@ -24,7 +24,7 @@ from main_all_df import SEX_CODES  # noqa: E402
 from pipeline import AORTA_EXCLUSION_MM, load_environment, run_output_dir  # noqa: E402
 
 DATASET = "CGPS1"
-INDEX_COLUMN = "lvm_index_g_m2"
+LVMI_COLUMN = "LVMI"
 THRESHOLDS_G_M2 = {"male": 115.0, "female": 95.0}
 PATIENT_SUMMARY = os.path.join("statistics", "statistics_patient_summary.csv")
 LVH_FOLDER = os.path.join("df", "repeated_measures")
@@ -35,20 +35,20 @@ def classify_lvh(patients: pd.DataFrame, thresholds: dict[str, float] | None = N
     """Classify each patient as LVH when the LV mass index is above the threshold of their sex.
 
     Args:
-        patients: One row per patient with ``patient_id``, ``sex`` (0 = man, 1 = woman) and ``lvm_index_g_m2``.
+        patients: One row per patient with ``patient_id``, ``sex`` (0 = man, 1 = woman) and ``LVMI``.
         thresholds: Sex (``male``, ``female``) to the LV mass index in g/m^2 it must be above for LVH
             (default: ``THRESHOLDS_G_M2``).
 
     Returns:
-        One row per patient with ``patient_id``, ``sex``, ``lvm_index_g_m2`` and ``LVH`` (``True``/``False``, missing
+        One row per patient with ``patient_id``, ``sex``, ``LVMI`` and ``LVH`` (``True``/``False``, missing
         if the patient has no LV mass index or sex).
     """
     thresholds = THRESHOLDS_G_M2 if thresholds is None else thresholds
-    table = patients[["patient_id", "sex", INDEX_COLUMN]].drop_duplicates("patient_id").reset_index(drop=True)
+    table = patients[["patient_id", "sex", LVMI_COLUMN]].drop_duplicates("patient_id").reset_index(drop=True)
     threshold = table["sex"].map({SEX_CODES[sex]: value for sex, value in thresholds.items()})
-    known = table[INDEX_COLUMN].notna() & threshold.notna()
+    known = table[LVMI_COLUMN].notna() & threshold.notna()
     table["LVH"] = pd.Series(pd.NA, index=table.index, dtype="boolean")
-    table.loc[known, "LVH"] = table.loc[known, INDEX_COLUMN] > threshold[known]
+    table.loc[known, "LVH"] = table.loc[known, LVMI_COLUMN] > threshold[known]
     return table
 
 
@@ -84,9 +84,9 @@ if __name__ == "__main__":
         raise SystemExit(f"Patient summary not found: {summary_csv}\nRun main_statistics_df.py for {DATASET} first.")
     print(f"{DATASET}: {summary_csv}")
     summary = pd.read_csv(summary_csv, dtype={"patient_id": str})
-    if INDEX_COLUMN not in summary.columns:
+    if LVMI_COLUMN not in summary.columns:
         raise SystemExit(
-            f"No {INDEX_COLUMN} in {summary_csv}.\n"
+            f"No {LVMI_COLUMN} in {summary_csv}.\n"
             f"Run measurements/main_statistics_df.py --dataset {DATASET} again to add it."
         )
 

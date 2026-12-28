@@ -36,7 +36,7 @@ FEATURES = [
     "SLR",
     "lvm_volume_ml",
     "lvm_g",
-    "lvm_index_g_m2",
+    "LVMI",
     "lv_blood_pool_volume_ml",
     "Sphericity_index",
     "LVDVI",
