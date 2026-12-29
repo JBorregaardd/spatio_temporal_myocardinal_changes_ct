@@ -11,6 +11,14 @@
 * The project uses `ruff` for linting and formatting:
     * To format code, use `uv run ruff format .`.
     * To lint code, use `uv run ruff check . --fix`.
+* The `.env` (see `.env.example`) sets every path once and is never switched between datasets: the CGPS1 and CGPS10
+    variables carry the prefix `CGPS1_`/`CGPS10_` (`<dataset>_IMAGE_FOLDER`, `_IMAGE_PATTERN`, `_SEGMENTATION_FOLDER`,
+    `_SEGMENTATION_PATTERN`, `_META_DATA_FILE`, `CGPS10_ES_SEGMENTATION_FOLDER`), the CFA-2 ones `CFA_`, and
+    `TRANSLATION_DATA_FILE` and `COMPARISON_DATA_FILE` are shared. The unprefixed `IMAGE_FOLDER`/`SEGMENTATION_FOLDER`
+    are only for other datasets (e.g. ImageCAS). A script that runs on one dataset finds its scans with
+    `dataset_inputs(dataset, data)` of `LVM_thickness/pipeline.py` and its metadata with `load_metadata_file(dataset)` of
+    `measurements/BSA.py` (the unprefixed `META_DATA_FILE`/`ES_SEGMENTATION_FOLDER` are only a fallback for old .env
+    files). Check a .env on the server with `uv run pytest tests/test_env_metadata.py -v -rs`.
 * The project uses `invoke` for task management. To see available tasks, use `uv run invoke --list` or refer to the
     `tasks.py` file.
 * The valve open/closed classifier side project is trained and tested with GloViTa (a separate clone) through
@@ -83,7 +91,13 @@
     rerun, and `main_statistics_df.py` measures the recorded segmentation. `uv run measurements/main_statistics_df.py
     --dataset <name>` updates the existing statistics tables: it measures only the finished patients missing from them,
     those whose `done.json` is newer than the tables and those without an ESV whose ES segmentation now exists, keeps
-    the rest and drops patients no longer finished; `--overwrite` measures every patient again. After the run,
+    the rest and drops patients no longer finished; `--overwrite` measures every patient again. For CGPS1 and CGPS10
+    it takes sex and age from `TRANSLATION_DATA_FILE` and height and weight from the dataset's own
+    `CGPS1_META_DATA_FILE` / `CGPS10_META_DATA_FILE` (else `META_DATA_FILE`), the CGPS10 ES segmentations from
+    `CGPS10_ES_SEGMENTATION_FOLDER` (else `ES_SEGMENTATION_FOLDER`) and a segmentation `done.json` does not record
+    from the `<dataset>_SEGMENTATION_*` variables; it stops before
+    measuring when the metadata file has no scans of the dataset or no patient is in the translation table, and
+    prints how many patients have each demographic value and an ES segmentation. After the run,
     `uv run comparative_analysis/clean_links.py --dry-run` (then without `--dry-run`) keeps only the links whose CGPS1
     and CGPS10 scans are both done (status checked again in the run folders), saves the removed links with the reason
     in `df/CGPS1_CGPS10_links_removed.csv` and the table before cleaning in
@@ -187,7 +201,7 @@
     `df/cfa/volume_curves.csv` (one row per scan) and `df/cfa/patient_curves.csv` (EDV/ESV as max/min LV volume, their
     phases, the EF and the best phase's high-res and interpolated grid LV volume). The point in the R-R interval and the
     heart rate of scans are read from the series descriptions in a metadata file with `uv run cfa/scan_phases.py`
-    (default: the CGPS10 ED and ES file lists with `META_DATA_FILE`; other scans with `--metadata <csv>
+    (default: the CGPS10 ED and ES file lists with `CGPS10_META_DATA_FILE`; other scans with `--metadata <csv>
     --folder NAME=<nifti folder>` or `--filelist NAME=<txt>`), saved in `df/cfa/scan_phases.csv`. Our own conversion of
     the CGPS10 proxy EF (best phase to ES at ~35% R-R) to the true EF is fitted on CFA-2 with
     `uv run cfa/ef_calibration.py` (after `volume_curves.py`; optional `--min-ef 50`). The CGPS10 ES scans are timed
@@ -218,7 +232,7 @@
     changes the demographics of the cohort is checked with `uv run demographics/low_ef_demographics.py` (after
     `apply_ef_calibration.py`; before or after `clean_links.py`, as the cohort is the links table plus
     `df/CGPS1_CGPS10_links_low_ef.csv`): sex, age, weight and height at CGPS10 from the metadata file
-    (`META_DATA_FILE`, the CGPS10 one) and translation table, before removal, after removal and of the removed
+    (`CGPS10_META_DATA_FILE`) and translation table, before removal, after removal and of the removed
     subjects, overall and per sex (the plot shows no p-values); missing
     height and weight are counted per cohort and left out of the statistics.
     The change is the standardised mean difference (after - before), and the removed subjects are tested against

@@ -4,7 +4,8 @@
 # The series description of a best-phase scan holds the reconstruction delay after the R wave and the R-R interval
 # (HALF 648ms 0.90s PIQE 0.5 CE -> 72%, 67 bpm); that of a multiphase scan the percentage (FULL 73% 1.00s Cardiac 0.5 CE).
 # The scans are given per group as a file list (one NIfTI path per line) or a folder of NIfTI files, and matched to the metadata rows on the
-# file name (column "filename"). Without groups the CGPS10 ED and ES file lists are used, with META_DATA_FILE from .env as metadata.
+# file name (column "filename"). Without groups the CGPS10 ED and ES file lists are used, with CGPS10_META_DATA_FILE (else META_DATA_FILE)
+# from .env as metadata; other groups use --metadata (else META_DATA_FILE). It stops when none of the scans is in the metadata file.
 # It saves one row per scan (group, filename, patient_id, SeriesDescription, rr_percent, rr_interval_s, heart_rate_bpm) in
 # <PROJECT_ROOT>/df/cfa/scan_phases.csv and prints the distribution of rr_percent and heart_rate_bpm per group.
 # e.g. uv run cfa/scan_phases.py
@@ -105,21 +106,32 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="R-R percentage and heart rate of scans from their series descriptions."
     )
-    parser.add_argument("--metadata", default=None, help="Metadata CSV (default: META_DATA_FILE in .env).")
+    parser.add_argument(
+        "--metadata",
+        default=None,
+        help="Metadata CSV (default: CGPS10_META_DATA_FILE, else META_DATA_FILE in .env, for the CGPS10 file lists).",
+    )
     parser.add_argument("--filelist", action="append", default=[], help="NAME=file list; repeatable.")
     parser.add_argument("--folder", action="append", default=[], help="NAME=folder of .nii.gz files; repeatable.")
     parser.add_argument("--output", default=None, help=f"Output CSV (default: <PROJECT_ROOT>/{OUTPUT_FILE}).")
     args = parser.parse_args()
 
-    metadata_path = args.metadata or os.environ.get("META_DATA_FILE")
-    if not metadata_path or not os.path.isfile(metadata_path):
-        raise SystemExit(f"Metadata file not found: {metadata_path}. Pass --metadata or set META_DATA_FILE.")
     filelists, folders = parse_groups(args.filelist), parse_groups(args.folder)
+    variables = ["META_DATA_FILE"]
     if not filelists and not folders:
         filelists = CGPS10_FILELISTS
+        variables = ["CGPS10_META_DATA_FILE", *variables]
+    metadata_path = args.metadata or next((os.environ[name] for name in variables if os.environ.get(name)), None)
+    if not metadata_path or not os.path.isfile(metadata_path):
+        raise SystemExit(f"Metadata file not found: {metadata_path}. Pass --metadata or set {' or '.join(variables)}.")
 
     files = group_files(filelists, folders)
     table = scan_phases(files, pd.read_csv(metadata_path, low_memory=False))
+    if not table.empty and table["SeriesDescription"].isna().all():
+        raise SystemExit(
+            f"None of the {len(table)} scans is in the metadata file {metadata_path}; "
+            "is it the metadata of these scans?"
+        )
     output = Path(args.output) if args.output else Path(root) / OUTPUT_FILE
     output.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(output, index=False)

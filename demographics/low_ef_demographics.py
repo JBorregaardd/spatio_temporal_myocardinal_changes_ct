@@ -4,8 +4,9 @@
 # The cohort before removal is every link in df/CGPS1_CGPS10_links.csv (when it has the <dataset>_status columns, only links with both
 # scans done) plus the links in df/CGPS1_CGPS10_links_low_ef.csv, so it is the same whether or not the low-EF links were already removed
 # with clean_links.py. The cohort after removal leaves out the low-EF links. The demographics come from the metadata file
-# (META_DATA_FILE, must be the CGPS10 one: height and weight) and the translation table (TRANSLATION_DATA_FILE: sex and age at CGPS10)
-# via measurements/BSA.py, not from the patient summary, whose low-EF subjects are gone once clean_links.py has deleted their folders.
+# (CGPS10_META_DATA_FILE, else META_DATA_FILE, which must then be the CGPS10 one: height and weight) and the translation table
+# (TRANSLATION_DATA_FILE: sex and age at CGPS10) via load_demographics of measurements/main_statistics_df.py, which stops if the metadata
+# file has no CGPS10 scans, not from the patient summary, whose low-EF subjects are gone once clean_links.py has deleted their folders.
 # Height and weight are missing for some subjects: every statistic uses the subjects with a value, the
 # number missing is given per cohort, and whether the removed subjects miss them more often is tested with Fisher's exact test.
 # Before and after share most subjects and cannot be tested against each other, so the change is given as the standardised mean
@@ -38,7 +39,6 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "cfa"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from apply_ef_calibration import EF_COLOR, LINKS_FILE, LOW_COLOR, LOW_EF_LINKS_FILE, normalize_id  # noqa: E402
-from BSA import TRANSLATION_ID_COLUMNS, load_metadata_file  # noqa: E402
 from low_ef_groups import compare, describe, holm  # noqa: E402
 from main_statistics_df import load_demographics  # noqa: E402
 from pipeline import load_environment  # noqa: E402
@@ -419,9 +419,6 @@ if __name__ == "__main__":
     ):
         if not path.is_file():
             raise SystemExit(f"{path} not found. Run {script} first.")
-    metadata_name = Path(load_metadata_file()).name
-    if TRANSLATION_ID_COLUMNS[DATASET] not in metadata_name:
-        print(f"WARNING: META_DATA_FILE ({metadata_name}) does not look like the {DATASET} metadata file.")
 
     table = load_cohort(
         pd.read_csv(links_path, dtype=str),

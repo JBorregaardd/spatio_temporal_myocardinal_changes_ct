@@ -193,6 +193,24 @@ def dataset_source(dataset: str) -> DataSource:
     return DataSource(**{field: os.environ[name] for field, name in names.items()})
 
 
+def dataset_inputs(dataset: str, data: DataSource) -> DataSource:
+    """Where to find a dataset's scans: its ``<dataset>_*`` variables if all four are set, else ``data``.
+
+    The ``<dataset>_*`` variables (as in ``dataset_source``) hold for that dataset whichever unprefixed
+    ``IMAGE_FOLDER``/``SEGMENTATION_FOLDER`` block of the .env is active.
+
+    Args:
+        dataset: Dataset name, e.g. ``CGPS1``.
+        data: Data source from ``IMAGE_FOLDER`` and ``SEGMENTATION_FOLDER``.
+
+    Returns:
+        The data source to use.
+    """
+    fields = ("image_folder", "segmentation_folder", "image_pattern", "segmentation_pattern")
+    values = {field: os.environ.get(f"{dataset}_{field.upper()}") for field in fields}
+    return DataSource(**values) if all(values.values()) else data
+
+
 def patient_paths(root: str, data: DataSource, patient_id: str, output_dir: str | None = None) -> PatientPaths:
     """Build the input/output paths for a patient.
 
@@ -227,7 +245,7 @@ def run_output_dir(root: str, dataset: str, aorta_exclusion_mm: float, output_di
         Absolute path of the run folder.
     """
     parent = output_dir or os.path.join(root, "output")
-    return os.path.abspath(os.path.join(parent, f"{dataset}_{aorta_exclusion_mm:g}mm")) # end with mm e.g. "2.5mm"
+    return os.path.abspath(os.path.join(parent, f"{dataset}_{aorta_exclusion_mm:g}mm"))  # end with mm e.g. "2.5mm"
 
 
 def table_output_dir(root: str, dataset: str, aorta_exclusion_mm: float, n_patients: int) -> str:
@@ -349,7 +367,12 @@ def process_patient(
 
     with step("2_alignment", "Vector alignment"):
         mesh_thick, _, _ = mesh_vector_allignment(
-            save_dir, mesh_inner, mesh_outer, num_iterations=3, num_closest_vectors=20, exists_ok=False,
+            save_dir,
+            mesh_inner,
+            mesh_outer,
+            num_iterations=3,
+            num_closest_vectors=20,
+            exists_ok=False,
             save_vectors_mesh=save_debug_meshes,
         )
 

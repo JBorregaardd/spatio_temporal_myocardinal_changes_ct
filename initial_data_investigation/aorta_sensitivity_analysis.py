@@ -5,7 +5,8 @@
 # CSVs and a figure that show how the segment bordering the aorta recovers relative to its neighbours, how many of its measurements are
 # lost, and how much the other segments move, so a sweet spot for the distance can be chosen.
 # It reads the pipeline run folder <output>/<DATASET>_<AORTA_EXCLUSION_MM>mm and saves to <run folder>/statistics/aorta_sensitivity.
-# Any run folder works, since dist_source.vtk is written before the pipeline applies its aortic exclusion.
+# Any run folder works, since dist_source.vtk is written before the pipeline applies its aortic exclusion. The segmentations are found with
+# the <DATASET>_SEGMENTATION_* variables (e.g. CGPS10_SEGMENTATION_FOLDER), else SEGMENTATION_FOLDER and SEGMENTATION_PATTERN.
 # e.g. uv run initial_data_investigation/aorta_sensitivity_analysis.py --dataset CGPS10 --aorta-exclusion-mm 2.5
 #################################################################################################################################################
 
@@ -27,7 +28,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
-from pipeline import AORTA_EXCLUSION_MM, DataSource, load_environment, run_output_dir  # noqa: E402
+from pipeline import AORTA_EXCLUSION_MM, DataSource, dataset_inputs, load_environment, run_output_dir  # noqa: E402
 from utils import utils  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import MUTED_COLOR, PALETTE, apply_style, light  # noqa: E402
 
@@ -336,6 +337,7 @@ def main() -> None:
     args = parser.parse_args()
 
     root, data = load_environment()
+    data = dataset_inputs(args.dataset, data)
     output_dir = run_output_dir(root, args.dataset, args.aorta_exclusion_mm, args.output_dir)
     if not os.path.isdir(output_dir):
         raise SystemExit(f"Pipeline run folder not found: {output_dir}")

@@ -10,6 +10,7 @@ import traceback
 from pipeline import (
     AORTA_EXCLUSION_MM,
     PatientPaths,
+    dataset_inputs,
     load_environment,
     patient_paths,
     process_patient,
@@ -40,10 +41,11 @@ def main() -> int:
                         help=f"Ignore thickness within this distance (mm) of the aorta; 0 disables it "
                              f"(default: {AORTA_EXCLUSION_MM}).")
     parser.add_argument("--image", default=None,
-                        help="CT image to use instead of finding it with IMAGE_FOLDER/IMAGE_PATTERN "
-                             "(with --segmentation).")
+                        help="CT image to use instead of finding it with <dataset>_IMAGE_FOLDER/_IMAGE_PATTERN, "
+                             "else IMAGE_FOLDER/IMAGE_PATTERN (with --segmentation).")
     parser.add_argument("--segmentation", default=None,
                         help="Heart-chambers segmentation to use instead of finding it with "
+                             "<dataset>_SEGMENTATION_FOLDER/_SEGMENTATION_PATTERN, else "
                              "SEGMENTATION_FOLDER/SEGMENTATION_PATTERN (with --image).")
     args = parser.parse_args()
     if (args.image is None) != (args.segmentation is None):
@@ -55,7 +57,7 @@ def main() -> int:
         paths = PatientPaths(args.patient_id, args.image, args.segmentation, os.path.join(output_dir, args.patient_id))
     else:
         try:
-            paths = patient_paths(root, data, args.patient_id, output_dir)
+            paths = patient_paths(root, dataset_inputs(args.dataset, data), args.patient_id, output_dir)
         except ValueError as error:
             print(f"[ERROR] {error}")
             return 1

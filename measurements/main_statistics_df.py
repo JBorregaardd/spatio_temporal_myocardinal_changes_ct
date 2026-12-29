@@ -2,11 +2,18 @@
 # This script creates two csv files with statistics per segment and per patient, from the outputs of the LVM thickness pipeline.
 # It reads the run folder <output>/<dataset>_<aorta-exclusion-mm> written by main_pipeline.py and saves the results to CSV files in
 # <run folder>/statistics. Thickness and segment volumes come from the run folder, and the LV myocardial volume and mass, the LV blood pool
-# volume and the sphericity index from the TotalSegmentator heart segmentation. Height, weight and BSA come from the metadata file via BSA.py,
-# and the LV mass and blood pool volume are indexed to the BSA (LVMI = lvm_g / bsa_m2 in g/m^2, LVDVI in mL/m^2).
-# For CGPS10, set ES_SEGMENTATION_FOLDER to get the end-systolic LV volume and the ejection fraction; patients without an ES segmentation
-# (and CGPS1, which has no ES scans) get NaN. The "ED" scans are mid-diastolic (~75% R-R), so ejection_fraction_mid_diastolic is the raw
-# LVEF(75_35) and ejection_fraction is converted to end-diastole with LVEF = 0.782 * LVEF(75_35) + 20.76.
+# volume and the sphericity index from the TotalSegmentator heart segmentation (the one recorded in done.json, else found with the
+# <dataset>_SEGMENTATION_* variables, else SEGMENTATION_*). Sex and age at the examination come from the translation table
+# (TRANSLATION_DATA_FILE), and height, weight and BSA from the dataset's own metadata file, <dataset>_META_DATA_FILE (e.g.
+# CGPS1_META_DATA_FILE), else META_DATA_FILE, via BSA.py. Only the metadata rows of the dataset are used, so the metadata file of the other
+# dataset stops the script before measuring instead of leaving the columns empty; it also stops when no patient of the run is in the
+# translation table. A patient missing from the metadata keeps their sex and age, and the number of patients with each value is printed.
+# The LV mass and blood pool volume are indexed to the BSA (LVMI = lvm_g / bsa_m2 in g/m^2, LVDVI in mL/m^2). Datasets other than CGPS1 and
+# CGPS10 (e.g. ImageCAS_1-200) have no demographics, so their columns stay empty.
+# For CGPS10, set CGPS10_ES_SEGMENTATION_FOLDER (or ES_SEGMENTATION_FOLDER) to get the end-systolic LV volume and the ejection fraction;
+# patients without an ES segmentation (and CGPS1, which has no ES scans) get NaN, and the number found is printed. The "ED" scans are
+# mid-diastolic (~75% R-R), so ejection_fraction_mid_diastolic is the raw LVEF(75_35) and ejection_fraction is converted to end-diastole
+# with LVEF = 0.782 * LVEF(75_35) + 20.76.
 # By default the existing tables are updated: patients already in both CSVs are kept and only the missing ones are measured, plus those
 # whose done.json is newer than the tables (pipeline rerun) and those without an ESV for whom an ES segmentation now exists. Patients
 # whose folder is no longer finished are dropped, and the demographics, LV mass index, LVDVI and SLVDVI are taken again for all, so tables
@@ -14,8 +21,6 @@
 # e.g. uv run measurements/main_statistics_df.py --dataset CGPS10 --aorta-exclusion-mm 0
 #      uv run measurements/main_statistics_df.py --dataset CGPS10 --overwrite
 #################################################################################################################################################
-
-# Demographics data is only available for the CGPS dataset, so when --dataset ImageCAS_1-200 is used, the demographics columns will be empty.
 
 import os
 import sys
@@ -30,8 +35,17 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "measurements"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 
-from BSA import body_surface_area, gender_and_age, load_metadata_file, load_translationtable_file  # noqa: E402
-from pipeline import AORTA_EXCLUSION_MM, DataSource, load_environment, run_output_dir  # noqa: E402
+from BSA import (  # noqa: E402
+    TRANSLATION_ID_COLUMNS,
+    body_surface_area,
+    dataset_metadata,
+    demographics_table,
+    gender_and_age,
+    id_key,
+    load_metadata_file,
+    load_translationtable_file,
+)
+from pipeline import AORTA_EXCLUSION_MM, DataSource, dataset_inputs, load_environment, run_output_dir  # noqa: E402
 from sphericity_index import sphericity_index  # noqa: E402
 from thickness import SEGMENTS, madwt, septal_lateral_ratio, thickness_per_segment  # noqa: E402
 from volume import (  # noqa: E402
@@ -42,7 +56,7 @@ from volume import (  # noqa: E402
     segment_volume,
 )
 
-DATASETS_WITHOUT_DEMOGRAPHICS = {"ImageCAS_1-200"}
+DEMOGRAPHIC_FIELDS = ["sex", "age", "height_cm", "weight_kg", "bsa_m2"]
 FINISHED_MARKER = "done.json"
 STATISTICS_FOLDER = "statistics"
 WALL_THICKNESS_SEGMENTS = range(1, 17)
@@ -159,30 +173,65 @@ def patients_to_measure(
 
 
 def load_demographics(dataset: str) -> pd.DataFrame:
-    """Sex, age, height, weight and BSA of each patient, via ``BSA.py``.
+    """Sex, age, height, weight and BSA of each patient of the dataset, via ``BSA.py``.
 
-    Height, weight and BSA come from the metadata file, and sex (0 = man, 1 = woman) and age from the translation table
-    at the examination of the dataset (``CGPS10``: 10-year follow-up, ``CGPS1``: baseline).
+    Sex (0 = man, 1 = woman) and age come from the translation table at the examination of the dataset (``CGPS10``:
+    10-year follow-up, ``CGPS1``: baseline). Height, weight and BSA come from the dataset's own metadata file,
+    ``<dataset>_META_DATA_FILE`` (e.g. ``CGPS1_META_DATA_FILE``), else ``META_DATA_FILE``; only its rows of the dataset
+    are used. A patient missing from the metadata keeps their sex and age.
 
     Args:
         dataset: Dataset name, ``CGPS10`` or ``CGPS1``.
 
     Returns:
         One row per patient with ``patient_id``, ``sex``, ``age``, ``height_cm``, ``weight_kg`` and ``bsa_m2``.
+
+    Raises:
+        SystemExit: If the metadata file has no scans of the dataset, e.g. it is the other dataset's file.
     """
-    patients = body_surface_area(pd.read_csv(load_metadata_file()))
+    metadata_file = load_metadata_file(dataset)
+    try:
+        metadata = dataset_metadata(pd.read_csv(metadata_file, low_memory=False), dataset)
+    except ValueError as error:
+        raise SystemExit(
+            f"{error}\nMetadata file: {metadata_file}\n"
+            f"Set {dataset}_META_DATA_FILE in the .env file in the repo root to the {dataset} metadata file."
+        )
     sex_and_age = gender_and_age(pd.read_csv(load_translationtable_file(), dtype=str), dataset)
-    patients = patients.merge(sex_and_age, on="patient_id", how="left")
-    return pd.DataFrame(
-        {
-            "patient_id": patients["patient_id"],
-            "sex": patients["sex"],
-            "age": patients["age"],
-            "height_cm": patients["height_cm"],
-            "weight_kg": patients["PatientWeight"],
-            "bsa_m2": patients["BSA"],
-        }
-    )
+    return demographics_table(sex_and_age, body_surface_area(metadata))
+
+
+def match_demographics(patient_ids: list[str], demographics: pd.DataFrame, dataset: str) -> pd.DataFrame:
+    """The demographics of the run's patients, matched on the id without leading zeros (``id_key``).
+
+    Args:
+        patient_ids: Ids of the patient folders of the run.
+        demographics: Output of ``load_demographics``.
+        dataset: Dataset name, for the error message.
+
+    Returns:
+        One row per patient id with ``patient_id`` and the columns of ``DEMOGRAPHIC_FIELDS``, empty where the patient
+        has no value.
+
+    Raises:
+        ValueError: If no patient has a sex or an age, so the run's ids are not those of the dataset in the
+            translation table.
+    """
+    found = demographics.assign(key=demographics["patient_id"].map(id_key))
+    found = found.drop(columns="patient_id").drop_duplicates(subset="key")
+    table = pd.DataFrame({"patient_id": patient_ids})
+    table = table.assign(key=table["patient_id"].map(id_key)).merge(found, on="key", how="left")
+    if patient_ids and table[["sex", "age"]].isna().all().all():
+        raise ValueError(
+            f"None of the {len(patient_ids)} {dataset} patients (e.g. {', '.join(patient_ids[:3])}) has a sex or age "
+            f"in the translation table, whose {dataset} ids are e.g. {', '.join(demographics['patient_id'].head(3))}."
+        )
+    return table[["patient_id", *DEMOGRAPHIC_FIELDS]]
+
+
+def demographics_coverage(table: pd.DataFrame) -> str:
+    """How many patients have each demographic value, e.g. ``sex 120/120, age 120/120, height_cm 12/120, ...``."""
+    return ", ".join(f"{field} {int(table[field].notna().sum())}/{len(table)}" for field in DEMOGRAPHIC_FIELDS)
 
 
 def average_thickness(patient_dir: str) -> float:
@@ -218,19 +267,31 @@ def recorded_segmentation_path(patient_dir: str) -> str | None:
         return None
 
 
-def es_segmentation_path(data: DataSource, patient_id: str) -> str | None:
-    """The patient's end-systolic segmentation, from ``ES_SEGMENTATION_FOLDER`` with the ``SEGMENTATION_PATTERN``.
+def es_segmentation_folder(dataset: str) -> str | None:
+    """Folder of the dataset's end-systolic segmentations.
 
     Only CGPS10 has end-systolic scans, so the variable is only set for that dataset.
 
     Args:
-        data: Location and naming of the (end-diastolic) segmentations.
-        patient_id: Dataset id.
+        dataset: Dataset name, e.g. ``CGPS10``.
 
     Returns:
-        The path, or ``None`` if ``ES_SEGMENTATION_FOLDER`` is not set or the patient has no single ES segmentation.
+        ``<dataset>_ES_SEGMENTATION_FOLDER``, else ``ES_SEGMENTATION_FOLDER``, or ``None`` if neither is set.
     """
-    folder = os.environ.get("ES_SEGMENTATION_FOLDER")
+    return os.environ.get(f"{dataset}_ES_SEGMENTATION_FOLDER") or os.environ.get("ES_SEGMENTATION_FOLDER") or None
+
+
+def es_segmentation_path(data: DataSource, patient_id: str, folder: str | None) -> str | None:
+    """The patient's end-systolic segmentation in ``folder``, named with the dataset's segmentation pattern.
+
+    Args:
+        data: Location and naming of the dataset's (end-diastolic) segmentations.
+        patient_id: Dataset id.
+        folder: Folder of the end-systolic segmentations, from ``es_segmentation_folder``.
+
+    Returns:
+        The path, or ``None`` if ``folder`` is not set or the patient has no single ES segmentation.
+    """
     if not folder:
         return None
     try:
@@ -337,8 +398,30 @@ if __name__ == "__main__":
     if not patient_ids:
         raise SystemExit(f"No finished patients ({FINISHED_MARKER}) found in {run_folder}.")
 
+    if args.dataset in TRANSLATION_ID_COLUMNS:
+        try:
+            demographics = match_demographics(patient_ids, load_demographics(args.dataset), args.dataset)
+        except ValueError as error:
+            raise SystemExit(f"{error}\nCheck TRANSLATION_DATA_FILE and that {run_folder} holds {args.dataset} scans.")
+        print(f"Demographics of the {len(patient_ids)} patients: {demographics_coverage(demographics)}")
+    else:
+        demographics = pd.DataFrame({"patient_id": patient_ids, **{field: np.nan for field in DEMOGRAPHIC_FIELDS}})
+        print(
+            f"No demographics for {args.dataset} (only {', '.join(TRANSLATION_ID_COLUMNS)}): their columns stay empty."
+        )
+
+    source = dataset_inputs(args.dataset, data)
     patient_dirs = [os.path.join(run_folder, pid) for pid in patient_ids]
-    es_paths = [es_segmentation_path(data, pid) for pid in patient_ids]
+    es_folder = es_segmentation_folder(args.dataset)
+    es_paths = [es_segmentation_path(source, pid, es_folder) for pid in patient_ids]
+    if es_folder:
+        n_es = sum(path is not None for path in es_paths)
+        print(f"ES segmentations found for {n_es} of {len(patient_ids)} patients in {es_folder}")
+    else:
+        print(
+            f"No {args.dataset}_ES_SEGMENTATION_FOLDER or ES_SEGMENTATION_FOLDER set: "
+            "the measured patients get no ESV and EF."
+        )
     statistics_folder = os.path.join(run_folder, STATISTICS_FOLDER)
 
     previous = None if args.overwrite else load_previous_tables(statistics_folder)
@@ -366,7 +449,7 @@ if __name__ == "__main__":
     results = []
     if selected:
         segmentation_paths = [
-            recorded_segmentation_path(patient_dirs[i]) or data.segmentation_path(patient_ids[i]) for i in selected
+            recorded_segmentation_path(patient_dirs[i]) or source.segmentation_path(patient_ids[i]) for i in selected
         ]
         with ProcessPoolExecutor(max_workers=args.workers) as executor:
             results = [
@@ -393,10 +476,6 @@ if __name__ == "__main__":
         ["patient_id", "segment"], key=lambda col: col.map(order) if col.name == "patient_id" else col
     ).reset_index(drop=True)
 
-    if args.dataset in DATASETS_WITHOUT_DEMOGRAPHICS:
-        demographics = pd.DataFrame(columns=["patient_id", "sex", "age", "height_cm", "weight_kg", "bsa_m2"])
-    else:
-        demographics = load_demographics(args.dataset)
     patients = patients.merge(demographics, on="patient_id", how="left")
     patients["LVMI"] = patients["lvm_g"] / patients["bsa_m2"].astype(float)
     patients["LVDVI"] = patients["lv_blood_pool_volume_ml"] / patients["bsa_m2"].astype(float)

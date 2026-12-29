@@ -37,7 +37,14 @@ import SimpleITK as sitk
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO_ROOT, "LVM_thickness"))
 
-from pipeline import AORTA_EXCLUSION_MM, DONE_MARKER, DataSource, load_environment, run_output_dir  # noqa: E402
+from pipeline import (  # noqa: E402
+    AORTA_EXCLUSION_MM,
+    DONE_MARKER,
+    DataSource,
+    dataset_inputs,
+    load_environment,
+    run_output_dir,
+)
 
 MYO_ID = 1
 RV_ID = 5
@@ -75,7 +82,9 @@ def is_RV_contrast_image(image: np.ndarray, whs: np.ndarray, n_iter: int = 100) 
     return N_accept
 
 
-def check_quality(image: np.ndarray, whs: np.ndarray, spacing: tuple[float, float, float], parallel: int = 8) -> tuple[float, float, float]:
+def check_quality(
+    image: np.ndarray, whs: np.ndarray, spacing: tuple[float, float, float], parallel: int = 8
+) -> tuple[float, float, float]:
     """Signal-to-noise ratio, contrast-to-noise ratio and coefficient of variation of the aorta core.
 
     The aorta core is the part of the aorta more than AORTA_CORE_MM mm from its wall, which avoids partial volume
@@ -157,21 +166,6 @@ def finished_patients(run_folder: str) -> list[str]:
     return sorted(ids, key=lambda pid: (0, int(pid), "") if pid.isdigit() else (1, 0, pid))
 
 
-def dataset_inputs(dataset: str, data: DataSource) -> DataSource:
-    """Where to find the scans of a run without recorded inputs: the ``<dataset>_*`` variables if set, else ``data``.
-
-    Args:
-        dataset: Dataset name, e.g. ``CGPS1``.
-        data: Data source from ``IMAGE_FOLDER`` and ``SEGMENTATION_FOLDER``.
-
-    Returns:
-        The data source to fall back to.
-    """
-    fields = ("image_folder", "segmentation_folder", "image_pattern", "segmentation_pattern")
-    values = {field: os.environ.get(f"{dataset}_{field.upper()}") for field in fields}
-    return DataSource(**values) if all(values.values()) else data
-
-
 def recorded_inputs(patient_dir: str, patient_id: str, fallback: DataSource) -> tuple[str, str]:
     """The CT image and segmentation a patient's pipeline run was made from, as recorded in its done.json.
 
@@ -207,7 +201,9 @@ def parse_args() -> argparse.Namespace:
         default=AORTA_EXCLUSION_MM,
         help=f"Aortic exclusion distance of the run to read the scans from (default: {AORTA_EXCLUSION_MM}).",
     )
-    parser.add_argument("--output-dir", default=None, help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
+    parser.add_argument(
+        "--output-dir", default=None, help="Parent of the run folders (default: <PROJECT_ROOT>/output)."
+    )
     parser.add_argument("--workers", type=int, default=None, help="Patients processed at once (default: CPU count).")
     parser.add_argument("--n-iter", type=int, default=100, help="Number of t-tests per patient (default: 100).")
     return parser.parse_args()
@@ -236,18 +232,17 @@ def main() -> int:
 
     rows = []
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        futures = [
-            pool.submit(process_patient, pid, *inputs[pid], args.n_iter)
-            for pid in patients
-        ]
+        futures = [pool.submit(process_patient, pid, *inputs[pid], args.n_iter) for pid in patients]
         for i, future in enumerate(as_completed(futures), start=1):
             row = future.result()
             rows.append(row)
             if row["error"]:
                 print(f"[{i}/{len(patients)}] patient {row['patient_id']}: FAILED - {row['error']}", flush=True)
             else:
-                print(f"[{i}/{len(patients)}] patient {row['patient_id']}: k = {row['k']}, CNR = {row['cnr']:.2f}",
-                      flush=True)
+                print(
+                    f"[{i}/{len(patients)}] patient {row['patient_id']}: k = {row['k']}, CNR = {row['cnr']:.2f}",
+                    flush=True,
+                )
 
     order = {pid: i for i, pid in enumerate(patients)}
     results = pd.DataFrame(rows).sort_values("patient_id", key=lambda ids: ids.map(order))
