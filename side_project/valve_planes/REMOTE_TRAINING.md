@@ -349,9 +349,9 @@ uv run side_project/valve_planes/valve.py plots mitral
 
 Writes PNGs to `results/runs/<valve>/<run folder name>/plots/` (open them in VS Code over SSH):
 
-- `training_curves_fold<k>.png`, one per fold (`training_curves.png` without cross-validation): train and validation
-  loss per epoch, and below it validation AUROC, balanced accuracy and F1, with the best checkpoint marked. Works during
-  and after training, before `test`.
+- `training_curves_fold<k>.png`, one per fold (`training_curves.png` without cross-validation): training and
+  validation loss per epoch, and next to it the validation metric that selects the checkpoint (balanced accuracy), with
+  the best checkpoint marked. Works during and after training, before `test`.
 - `confusion_matrix.png`: the test confusion matrix with counts and the share of each true class (after `test`).
 - `misclassified_scans.png`: one row per misclassified test scan with the three labelling views (as shown in
   `label_valves.py`) and the same three central slices of the 3D crop the model saw, plus the manual label, the

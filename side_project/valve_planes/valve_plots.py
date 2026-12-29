@@ -43,6 +43,7 @@ GRID = GRID_COLOR
 CRITICAL = FLAGGED_COLOR
 GOOD = NORMAL_COLOR
 SERIES = tuple(PALETTE[:3])
+METRIC_NAMES = {"val_Balanced_Accuracy": "balanced accuracy", "val_AUROC": "AUROC", "val_F1": "F1 (macro)"}
 VIEW_TITLES = ("en face", "long axis A (flow ↑)", "long axis B (flow ↑)")
 CROP_WINDOW = (-0.75, 1.5)
 
@@ -67,52 +68,47 @@ class GalleryEntry:
 
 
 def plot_training_curves(history: dict[str, list[dict[str, Any]]], best_metric: str, out_path: Path) -> None:
-    """Plot train and validation loss and the validation metrics per epoch, with the best epoch marked.
+    """Plot the loss and the validation metric that selects the checkpoint per epoch, with the best epoch marked.
+
+    The two panels are side by side with one shared legend below them, so the legend takes no width from the curves.
 
     Args:
         history: Content of GloViTa's ``metrics.json`` (``{"train": [...], "val": [...]}``, one dict per epoch).
-        best_metric: Validation metric that selects the best checkpoint, e.g. ``val_AUROC``.
+        best_metric: Validation metric that selects the best checkpoint, e.g. ``val_Balanced_Accuracy``.
         out_path: PNG file to write.
     """
-    figure, (loss_axis, metric_axis) = plt.subplots(
-        2, 1, figsize=(9, 8), sharex=True, gridspec_kw={"height_ratios": [3, 2]}, layout="constrained"
-    )
-    loss_series = (("train", "train_loss", "Train loss"), ("val", "val_loss", "Validation loss"))
-    metric_series = (("val_AUROC", "AUROC"), ("val_Balanced_Accuracy", "Balanced accuracy"), ("val_F1", "F1 (macro)"))
-    panels = (
-        (loss_axis, [(split, key, name) for split, key, name in loss_series]),
-        (metric_axis, [("val", key, name) for key, name in metric_series]),
-    )
-    for axis, series in panels:
-        for color, (split, key, name) in zip(SERIES, series):
-            rows = [row for row in history.get(split, []) if key in row]
-            if rows:
-                axis.plot(
-                    [row["epoch"] for row in rows], [row[key] for row in rows], color=color, linewidth=2, label=name
-                )
-    loss_axis.set_ylabel("Cross-entropy loss")
-    loss_axis.set_ylim(bottom=0)
-    metric_axis.set_ylim(0, 1)
-    metric_axis.set_ylabel("Validation score")
-    metric_axis.set_xlabel("Epoch")
-    metric_axis.xaxis.set_major_locator(MaxNLocator(integer=True))
-
+    figure, (loss_axis, metric_axis) = plt.subplots(1, 2, figsize=(10, 4.2), sharex=True, layout="constrained")
     val_rows = history.get("val", [])
     best_rows = [row for row in val_rows if best_metric in row]
+    curves = (
+        (loss_axis, history.get("train", []), "train_loss", "Training", NORMAL_COLOR),
+        (loss_axis, val_rows, "val_loss", "Validation", FLAGGED_COLOR),
+        (metric_axis, best_rows, best_metric, "_nolegend_", FLAGGED_COLOR),
+    )
+    for axis, rows, key, name, color in curves:
+        points = [(row["epoch"], row[key]) for row in rows if key in row]
+        if points:
+            axis.plot(*zip(*points), color=color, linewidth=2, label=name)
     if best_rows:
-        best = max(best_rows, key=lambda row: row[best_metric])
-        for axis in (loss_axis, metric_axis):
-            axis.axvline(
-                best["epoch"],
-                color=MUTED_COLOR,
-                linewidth=1,
-                linestyle="--",
-                label=f"Best checkpoint (epoch {best['epoch']}, {best_metric} {best[best_metric]:.3f})",
-            )
+        epoch = max(best_rows, key=lambda row: row[best_metric])["epoch"]
+        loss_axis.axvline(
+            epoch, color=MUTED_COLOR, linewidth=1.5, linestyle="--", label=f"Best checkpoint (epoch {epoch})"
+        )
+        metric_axis.axvline(epoch, color=MUTED_COLOR, linewidth=1.5, linestyle="--")
+
+    metric_name = METRIC_NAMES.get(best_metric, best_metric.removeprefix("val_").replace("_", " "))
+    loss_axis.set_ylabel("Cross-entropy loss")
+    loss_axis.set_ylim(bottom=0)
+    metric_axis.set_ylabel(f"Validation {metric_name}")
+    metric_axis.set_ylim(0, 1.02)
     for axis in (loss_axis, metric_axis):
+        axis.set_xlabel("Epoch")
+        axis.xaxis.set_major_locator(MaxNLocator(integer=True, steps=[1, 2, 5, 10]))
         axis.grid(axis="y")
-        axis.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0))
         axis.margins(x=0.02)
+    handles, labels = loss_axis.get_legend_handles_labels()
+    if handles:
+        figure.legend(handles, labels, loc="outside lower center", ncols=len(handles))
     figure.savefig(out_path)
     plt.close(figure)
 
