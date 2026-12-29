@@ -110,6 +110,13 @@
     excluded scan at either examination, with the reason, to `df/CGPS1_CGPS10_links_ct_quality.csv`, which
     `uv run comparative_analysis/clean_links.py --exclude df/CGPS1_CGPS10_links_ct_quality.csv --dry-run` (then without
     `--dry-run`) removes like the non-diastasis links.
+* Who the linked CGPS1 and CGPS10 subjects are (the links in `df/CGPS1_CGPS10_links.csv`, after `clean_links.py` the
+    subjects in the output folders) is described with `uv run initial_data_investigation/demographics_analysis.py`: sex
+    and age (translation table), height, weight, BMI and BSA (`CGPS1_META_DATA_FILE`, `CGPS10_META_DATA_FILE`; most
+    CGPS1 subjects have no height or weight, nothing is imputed) per dataset, for all, men and women, with the number
+    missing in the table and every figure, and the years between the examinations; links whose sex differs are printed.
+    Saved in `reports/statistical_analysis/demographics/` (`table1.csv`, `missing.png`, `distributions.png`,
+    `age_pyramid.png`).
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plot (women and men side by side in one figure, `spaghetti_<measurement>.png`) is made with
     `uv run repeated_measures/spaghetti_plot.py --measurement lvm_g`; it needs
