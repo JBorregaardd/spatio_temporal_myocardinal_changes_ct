@@ -1,7 +1,7 @@
 #################################################################################################################################################
 # This script takes as input the statistics_thickness_per_segment.csv and creates a scatter plot of the mean against the median
-# thickness of segments 1-16 (the apex, 17, is left out) across all patients, each segment in its own shade of blue (segment 1 darkest),
-# with the identity line. It reads <output>/<dataset>_<aorta-exclusion-mm>/statistics/ (written by measurements/main_statistics_df.py)
+# thickness of segments 1-16 (the apex, 17, is left out) across all patients, each segment in its own colour (hue by ring: basal blue,
+# mid vermilion, apical ochre; lighter along the ring, segment 1 darkest), with the identity line. It reads <output>/<dataset>_<aorta-exclusion-mm>/statistics/ (written by measurements/main_statistics_df.py)
 # and saves mean_vs_median_thickness.png there.
 # e.g. uv run initial_data_investigation/scatter_analysis.py --dataset ImageCAS_1-200 --aorta-exclusion-mm 2.5
 #################################################################################################################################################
@@ -23,20 +23,37 @@ from pipeline import AORTA_EXCLUSION_MM, run_output_dir  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     MUTED_COLOR,
     PAGE_WIDTH_INCHES,
-    SEQUENTIAL_CMAP,
+    PALETTE,
     apply_style,
+    light,
 )
 
 SEGMENTS = list(range(1, 17))
+RINGS = {"basal": range(1, 7), "mid": range(7, 13), "apical": range(13, 17)}
+MAX_LIGHTENING = 0.6
 FIGURE_SIZE = (PAGE_WIDTH_INCHES, 4.6)
 PLOT_NAME = "mean_vs_median_thickness.png"
+
+
+def segment_colors() -> dict[int, str]:
+    """Colour of each segment 1-16: the ring's hue of ``PALETTE``, lighter for every next segment of the ring.
+
+    Returns:
+        Segment number to its colour.
+    """
+    colors = {}
+    for hue, segments in zip(PALETTE, RINGS.values()):
+        for amount, segment in zip(np.linspace(0, MAX_LIGHTENING, len(segments)), segments):
+            colors[segment] = light(hue, amount)
+    return colors
 
 
 def plot_mean_vs_median(data: pd.DataFrame, output_path: str) -> None:
     """Scatter plot of the mean against the median thickness, one dot per patient and segment 1-16 (no apex).
 
-    Every segment has its own shade of blue, from dark (segment 1) to light (segment 16), and the identity line is
-    drawn for reference.
+    The ring sets the hue (basal blue, mid vermilion, apical ochre: ``PALETTE[:3]``) and the position in the ring the
+    shade, from the full colour (first segment of the ring, so segment 1 is the darkest) to a light tint, so
+    neighbouring segments are told apart. The identity line is drawn for reference.
 
     Args:
         data: One row per patient and segment with ``segment``, ``mean_thickness`` and ``median_thickness``.
@@ -45,8 +62,7 @@ def plot_mean_vs_median(data: pd.DataFrame, output_path: str) -> None:
     data = data[data["segment"].isin(SEGMENTS)].dropna(subset=["mean_thickness", "median_thickness"])
     fig, ax = plt.subplots(figsize=FIGURE_SIZE, layout="constrained")
     ax.set_box_aspect(1)
-    colors = SEQUENTIAL_CMAP(np.linspace(0.95, 0.3, len(SEGMENTS)))
-    for segment, color in zip(SEGMENTS, colors):
+    for segment, color in segment_colors().items():
         segment_data = data[data["segment"] == segment]
         ax.scatter(
             segment_data["mean_thickness"],
@@ -65,8 +81,28 @@ def plot_mean_vs_median(data: pd.DataFrame, output_path: str) -> None:
     ax.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
     ax.set_xlabel("Mean segment thickness (mm)")
     ax.set_ylabel("Median segment thickness (mm)")
+    handles, labels = ax.get_legend_handles_labels()
+    segment_legend = fig.legend(
+        handles[: len(SEGMENTS)],
+        labels[: len(SEGMENTS)],
+        title="AHA segment",
+        loc="outside right center",
+        ncol=2,
+        markerscale=2,
+        handlelength=1,
+        columnspacing=0.6,
+        handletextpad=0.3,
+    )
+    fig.canvas.draw()
+    box = segment_legend.get_window_extent().transformed(fig.transFigure.inverted())
     fig.legend(
-        title="AHA segment", loc="outside right center", ncol=2, markerscale=2, handlelength=1, columnspacing=0.8
+        handles[len(SEGMENTS) :],
+        labels[len(SEGMENTS) :],
+        loc="upper left",
+        bbox_to_anchor=(box.x0, box.y0),
+        borderaxespad=0,
+        handlelength=1,
+        handletextpad=0.3,
     )
     fig.savefig(output_path)
     plt.close(fig)
