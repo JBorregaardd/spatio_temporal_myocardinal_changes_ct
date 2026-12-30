@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
 
 from pipeline import AORTA_EXCLUSION_MM, run_output_dir  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
+    FONT_SIZE,
     MUTED_COLOR,
-    PAGE_WIDTH_INCHES,
     PALETTE,
     apply_style,
     light,
@@ -31,7 +31,8 @@ from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
 SEGMENTS = list(range(1, 17))
 RINGS = {"basal": range(1, 7), "mid": range(7, 13), "apical": range(13, 17)}
 MAX_LIGHTENING = 0.6
-FIGURE_SIZE = (PAGE_WIDTH_INCHES, 4.6)
+FIGURE_SIZE = (4.6, 4.6)
+IDENTITY_LEGEND_HEIGHT = 0.09
 PLOT_NAME = "mean_vs_median_thickness.png"
 
 
@@ -82,27 +83,34 @@ def plot_mean_vs_median(data: pd.DataFrame, output_path: str) -> None:
     ax.set_xlabel("Mean segment thickness (mm)")
     ax.set_ylabel("Median segment thickness (mm)")
     handles, labels = ax.get_legend_handles_labels()
-    segment_legend = fig.legend(
+    segment_legend = ax.legend(
         handles[: len(SEGMENTS)],
         labels[: len(SEGMENTS)],
         title="AHA segment",
-        loc="outside right center",
+        loc="lower right",
+        bbox_to_anchor=(1, IDENTITY_LEGEND_HEIGHT),
+        borderaxespad=0,
         ncol=2,
-        markerscale=2,
-        handlelength=1,
-        columnspacing=0.6,
-        handletextpad=0.3,
+        markerscale=1.3,
+        handlelength=0.8,
+        fontsize=FONT_SIZE,
+        title_fontsize=FONT_SIZE,
+        columnspacing=0.4,
+        handletextpad=0.2,
+        labelspacing=0.2,
     )
+    ax.add_artist(segment_legend)
     fig.canvas.draw()
-    box = segment_legend.get_window_extent().transformed(fig.transFigure.inverted())
-    fig.legend(
+    box = segment_legend.get_window_extent().transformed(ax.transAxes.inverted())
+    ax.legend(
         handles[len(SEGMENTS) :],
         labels[len(SEGMENTS) :],
         loc="upper left",
         bbox_to_anchor=(box.x0, box.y0),
         borderaxespad=0,
-        handlelength=1,
+        handlelength=1.2,
         handletextpad=0.3,
+        fontsize=FONT_SIZE,
     )
     fig.savefig(output_path)
     plt.close(fig)
