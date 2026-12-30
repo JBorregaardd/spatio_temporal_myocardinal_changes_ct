@@ -72,6 +72,7 @@ TICK_SIZE = 12
 LEGEND_SIZE = 13
 DPI = 300
 PAD_INCHES = 0.03
+PAGE_WIDTH_INCHES = 6.3
 FONTS = ["Helvetica", "Arial", "Liberation Sans", "Nimbus Sans", "TeX Gyre Heros", "DejaVu Sans"]
 
 STYLE = {
@@ -129,6 +130,43 @@ def apply_style() -> None:
         if cmap.name not in mpl.colormaps:
             mpl.colormaps.register(cmap)
     mpl.rcParams.update(STYLE | {"font.family": installed_fonts()})
+
+
+def font_scale(figure_width: float) -> float:
+    """How much larger text must be in a figure wider than the page, so it keeps the style's size once printed.
+
+    Args:
+        figure_width: Width of the figure in inches.
+
+    Returns:
+        ``figure_width / PAGE_WIDTH_INCHES``, at least 1.
+    """
+    return max(1.0, figure_width / PAGE_WIDTH_INCHES)
+
+
+def scaled_fonts(figure_width: float) -> dict[str, float]:
+    """The style's font sizes scaled by ``font_scale``, as rcParams for ``plt.rc_context``.
+
+    A figure is shrunk to the page width in the report, so a wide figure needs larger text. Use as
+    ``with plt.rc_context(scaled_fonts(width)):`` around making and saving the figure, and read sizes of other text
+    (e.g. values written in cells) from ``plt.rcParams["font.size"]`` inside it.
+
+    Args:
+        figure_width: Width of the figure in inches.
+
+    Returns:
+        rcParams with the scaled font, label, tick and legend sizes.
+    """
+    scale = font_scale(figure_width)
+    return {
+        "font.size": FONT_SIZE * scale,
+        "axes.labelsize": LABEL_SIZE * scale,
+        "axes.titlesize": LABEL_SIZE * scale,
+        "xtick.labelsize": TICK_SIZE * scale,
+        "ytick.labelsize": TICK_SIZE * scale,
+        "legend.fontsize": LEGEND_SIZE * scale,
+        "legend.title_fontsize": LEGEND_SIZE * scale,
+    }
 
 
 def light(color: str, amount: float = 0.6) -> str:

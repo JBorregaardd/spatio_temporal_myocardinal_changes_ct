@@ -137,7 +137,7 @@
     CGPS1 values, the CGPS10 values and the deltas of the linked subjects are made in one run in R with
     `Rscript repeated_measures/correlation_matrix.R pearson` (or `spearman`; needs the R package `corrplot`). A scatter plot
     correlation matrix of age, BSA, maximum and average thickness, MadWT, SLR, LV mass, LV blood pool volume and
-    sphericity (scatter plots below the diagonal, histograms on it, and above it one dot per pair with its area by |r| and
+    sphericity (at page width: short names on the diagonal, scatter plots below it, and above it one dot per pair with its area by |r| and
     its colour by the Pearson r) is made per set with `uv run repeated_measures/scatter_correlation_matrix.py`
     (`--sets CGPS1 CGPS10 delta`; after `deltas.py`), saved as `scatter_correlation_<set>.png` in
     `reports/figures/repeated_measures/` and `.csv` (r, p and n per pair) in `df/repeated_measures/`. The
@@ -145,8 +145,8 @@
     without LVH; apex greyed out) are made with `uv run repeated_measures/bullseye/bullseye_segment_delta.py`; it needs the links table,
     `CGPS10_LVH.csv` and each dataset's `output/<dataset>_0mm/statistics/statistics_thickness_per_segment.csv` and
     `statistics_patient_summary.csv`. The wall thickness itself per AHA segment, one value per segment (the mean over the
-    subjects of the segment's average thickness; `--statistic median_thickness` or `max_thickness`), is drawn as four
-    bullseyes (women at CGPS1 and CGPS10, then men) with `uv run repeated_measures/bullseye/bullseye_thickness.py`, from
+    subjects of the segment's average thickness; `--statistic median_thickness` or `max_thickness`), is drawn as a 2 x 2
+    grid of bullseyes at page width (women and men, at CGPS1 and CGPS10; one colour scale per sex, thicker is redder) with `uv run repeated_measures/bullseye/bullseye_thickness.py`, from
     the linked subjects with the segment at both examinations; saved as `bullseye_thickness_<statistic>.png` in
     `reports/figures/repeated_measures/` and `.csv` (n, mean, SD) in `df/repeated_measures/`. The change per subject on the mesh itself is made in three steps in
     `repeated_measures/bullseye/`, which share `--n 20 --seed 0` (the same random subjects), `--subjects`, `--all` and
@@ -287,7 +287,10 @@ Every figure in the repo follows one style, defined in `src/spatio_temporal_myoc
 * The font is Helvetica (the style falls back to Arial, Liberation Sans or another sans-serif font where it is not
     installed). Axis labels, tick labels and legends must be large enough to read: use the style's sizes
     (`LABEL_SIZE`, `TICK_SIZE`, `LEGEND_SIZE`) and at least `FONT_SIZE` for other text such as value labels and
-    annotations. When a figure gets wider, make the fonts larger rather than smaller.
+    annotations. When a figure gets wider, make the fonts larger rather than smaller. Judge text at the size the
+    figure has on the page: a figure is shrunk to the page width (`PAGE_WIDTH_INCHES`, 6.3 in) in the report, so make
+    it about that wide (e.g. a 2 x 2 grid instead of four panels in a row) or scale the fonts with
+    `plt.rc_context(scaled_fonts(width))`; look at the PNG at page width before using it.
 * Label everything: both axes of every panel, with the unit (with shared axes, the outer panels), also a categorical
     axis (e.g. "Sex") and every colour bar.
 * Say in a legend what every line, marker, band and fill means (groups, identity line, bias, limits of agreement,

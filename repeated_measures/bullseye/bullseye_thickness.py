@@ -1,6 +1,6 @@
 #################################################################################################################################################
 # This script plots the wall thickness per AHA segment of the subjects linked between CGPS1 (baseline) and CGPS10 (10-year follow-up) as
-# four bullseyes in one row: women at CGPS1 and CGPS10, then men at CGPS1 and CGPS10, on one shared colour scale (mm) from light grey to
+# four bullseyes in a 2 x 2 grid at page width: women (top row) and men, at CGPS1 (left) and CGPS10, with one colour scale (mm) per sex from light grey to
 # vermilion (thicker is redder), the positive arm of DIVERGING_CMAP.
 # Each segment has one value: the mean over the subjects of their segment thickness (default: mean_thickness, the average thickness of
 # the segment), read from each dataset's output/<dataset>_0mm/statistics/statistics_thickness_per_segment.csv of
@@ -48,6 +48,7 @@ from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     FONT_SIZE,
     LABEL_SIZE,
     MISSING_COLOR,
+    PAGE_WIDTH_INCHES,
     TEXT_COLOR,
     apply_style,
 )
@@ -58,6 +59,7 @@ STATISTICS = {
     "median_thickness": "median",
     "max_thickness": "maximum",
 }
+FIGURE_SIZE = (PAGE_WIDTH_INCHES, PAGE_WIDTH_INCHES - 0.3)
 PANELS = [("female", "CGPS1"), ("female", "CGPS10"), ("male", "CGPS1"), ("male", "CGPS10")]
 FIGURE_NAME = "bullseye_thickness"
 THICKNESS_CMAP = LinearSegmentedColormap.from_list(
@@ -150,7 +152,7 @@ def label_color(color: tuple) -> str:
     return BACKGROUND if 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.45 else TEXT_COLOR
 
 
-def draw_bullseye(ax: plt.Axes, values: np.ndarray, norm: Normalize, label: str) -> None:
+def draw_bullseye(ax: plt.Axes, values: np.ndarray, norm: Normalize) -> None:
     """Draw an AHA bullseye of segments 1-16 on a polar axis with the value in each segment and the apex greyed out.
 
     The layout matches ``draw_bullseye`` of ``bullseye_segment_delta.py``.
@@ -159,7 +161,6 @@ def draw_bullseye(ax: plt.Axes, values: np.ndarray, norm: Normalize, label: str)
         ax: Polar axis to draw on.
         values: Thickness of segments 1-16 in mm, in segment order; missing values are drawn in ``MISSING_COLOR``.
         norm: Colour normalisation shared by all bullseyes.
-        label: Text below the bullseye saying what it shows.
     """
     ax.set(ylim=[0, 1], xticklabels=[], yticklabels=[])
     ax.grid(False)
@@ -182,11 +183,12 @@ def draw_bullseye(ax: plt.Axes, values: np.ndarray, norm: Normalize, label: str)
             )
     ax.bar(0, RADII[0], 2 * np.pi, 0, color=MISSING_COLOR, edgecolor="none")
     ax.plot(np.linspace(0, 2 * np.pi, 100), np.full(100, RADII[0]), color=BACKGROUND, linewidth=1.5)
-    ax.text(0.5, -0.06, label, transform=ax.transAxes, ha="center", va="top", fontsize=LABEL_SIZE)
 
 
 def bullseye_figure(summary: pd.DataFrame, statistic: str) -> plt.Figure:
-    """Four bullseyes of the mean segment thickness: women and men, each at CGPS1 and CGPS10.
+    """Four bullseyes of the mean segment thickness at page width: women (top) and men, CGPS1 (left) and CGPS10.
+
+    Each sex has its own colour scale, shared by its CGPS1 and CGPS10 bullseyes, with its colour bar beside the row.
 
     Args:
         summary: Output of ``group_thickness``.
@@ -195,26 +197,37 @@ def bullseye_figure(summary: pd.DataFrame, statistic: str) -> plt.Figure:
     Returns:
         The figure.
     """
-    means = summary["mean"].to_numpy(dtype=float)
-    norm = Normalize(vmin=np.floor(np.nanmin(means)), vmax=np.ceil(np.nanmax(means)))
+    sexes = list(dict.fromkeys(sex for sex, _ in PANELS))
     figure, axes = plt.subplots(
-        1, len(PANELS), figsize=(4.4 * len(PANELS), 5.6), subplot_kw={"polar": True}, layout="constrained"
+        len(sexes), len(DATASETS), figsize=FIGURE_SIZE, subplot_kw={"polar": True}, layout="constrained"
     )
-    for ax, (sex, dataset) in zip(axes, PANELS):
-        rows = summary[(summary["sex"] == sex) & (summary["dataset"] == dataset)].set_index("segment")
-        rows = rows.reindex(WALL_SEGMENTS)
-        n = int(rows["n"].max()) if rows["n"].notna().any() else 0
-        draw_bullseye(ax, rows["mean"].to_numpy(dtype=float), norm, f"{SEX_TITLES[sex]}, {dataset}\n(n = {n})")
-    colorbar = figure.colorbar(
-        ScalarMappable(norm=norm, cmap=THICKNESS_CMAP),
-        ax=axes,
-        orientation="horizontal",
-        shrink=0.4,
-        aspect=40,
-        pad=0.04,
-    )
-    colorbar.set_label(f"Mean of the segment {STATISTICS[statistic]} wall thickness (mm)", fontsize=LABEL_SIZE)
-    colorbar.outline.set_visible(False)
+    for row, sex in enumerate(sexes):
+        means = summary.loc[summary["sex"] == sex, "mean"].to_numpy(dtype=float)
+        norm = Normalize(vmin=np.floor(np.nanmin(means)), vmax=np.ceil(np.nanmax(means)))
+        for column, dataset in enumerate(DATASETS):
+            ax = axes[row, column]
+            values = summary[(summary["sex"] == sex) & (summary["dataset"] == dataset)].set_index("segment")
+            values = values.reindex(WALL_SEGMENTS)
+            draw_bullseye(ax, values["mean"].to_numpy(dtype=float), norm)
+            if row == 0:
+                ax.text(0.5, 1.04, dataset, transform=ax.transAxes, ha="center", va="bottom", fontsize=LABEL_SIZE)
+            if column == 0:
+                n = int(values["n"].max()) if values["n"].notna().any() else 0
+                ax.text(
+                    -0.06,
+                    0.5,
+                    f"{SEX_TITLES[sex]} (n = {n})",
+                    transform=ax.transAxes,
+                    ha="right",
+                    va="center",
+                    rotation=90,
+                    fontsize=LABEL_SIZE,
+                )
+        colorbar = figure.colorbar(
+            ScalarMappable(norm=norm, cmap=THICKNESS_CMAP), ax=axes[row, :], location="right", shrink=0.85, aspect=15
+        )
+        colorbar.set_label(f"Mean segment {STATISTICS[statistic]}\nwall thickness (mm)", fontsize=LABEL_SIZE)
+        colorbar.outline.set_visible(False)
     return figure
 
 
