@@ -7,7 +7,7 @@
 # for most CGPS1 subjects; nothing is imputed: every statistic uses the subjects with a value, and the number missing is given in the
 # table and every figure. BMI = weight / height², BSA with the Du Bois formula. The time between the examinations (age at CGPS10 - age at
 # CGPS1) is a row of the table; the number of links per sex change (men -> women, women -> men, ...) and the links
-# whose sex differs are printed.
+# whose sex differs are printed, and the smallest and largest value of every variable per dataset and sex.
 # Saves in <PROJECT_ROOT>/reports/figures/statistical_analysis/demographics/: table1.csv (N, women and mean ± SD; median [IQR] of every variable
 # per dataset, for all, men and women, with the number missing), missing.png (subjects with and without each value), distributions.png
 # (box plots per sex and dataset with the number with a value and missing) and age_pyramid.png.
@@ -215,6 +215,34 @@ def sex_changes(pairs: pd.DataFrame) -> pd.DataFrame:
         for after in names
     ]
     rows.append({"CGPS1 -> CGPS10": "Missing at either", "links": int((~both).sum())})
+    return pd.DataFrame(rows)
+
+
+def value_ranges(table: pd.DataFrame) -> pd.DataFrame:
+    """Number with a value, smallest and largest value of every variable per dataset and sex, to spot implausible values.
+
+    Args:
+        table: Output of ``subject_table``.
+
+    Returns:
+        One row per dataset, sex (``men``, ``women``) and variable with ``n``, ``min`` and ``max``.
+    """
+    rows = []
+    for dataset in DATASETS:
+        for sex in ("men", "women"):
+            group = by_sex(table[table["dataset"] == dataset], sex)
+            for variable in VARIABLES:
+                values = group[variable].dropna()
+                rows.append(
+                    {
+                        "dataset": dataset,
+                        "sex": sex,
+                        "variable": variable,
+                        "n": len(values),
+                        "min": round(values.min(), 1) if len(values) else np.nan,
+                        "max": round(values.max(), 1) if len(values) else np.nan,
+                    }
+                )
     return pd.DataFrame(rows)
 
 
@@ -443,6 +471,8 @@ if __name__ == "__main__":
     if not disagree.empty:
         print(f"WARNING: sex differs between CGPS1 and CGPS10 for {len(disagree)} links:")
         print(disagree[["CGPS1", "CGPS10", "sex_CGPS1", "sex_CGPS10"]].to_string(index=False))
+    print("\nSmallest and largest value per dataset, sex and variable:")
+    print(value_ranges(table).to_string(index=False))
     print()
     print(pd.read_csv(output_dir / "table1.csv", keep_default_na=False).to_string(index=False))
     print(f"\nSaved in {output_dir}")
