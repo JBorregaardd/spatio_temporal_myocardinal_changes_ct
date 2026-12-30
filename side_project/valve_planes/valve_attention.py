@@ -43,7 +43,7 @@ import torch.nn.functional as F
 
 METHODS = ("occlusion", "rollout", "gradient")
 PLOTTED_METHODS = ("occlusion", "gradient")
-PLANES = ("en face (u, v)", "long axis A (u, n)", "long axis B (v, n)")
+PLANES = ("En face", "Long axis A", "Long axis B")
 LABEL_NAMES = {0: "closed", 1: "open"}
 
 
@@ -528,7 +528,7 @@ def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], path: Path) -
         stretched = display_scale(np.clip(attribution, 0, None))
         for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
             draw_overlay(axes[row, column], plane, heat, limits, cmap)
-    label_grid(axes, [name.capitalize() for name in PLANES], ["Crop", *(method.capitalize() for method in maps)])
+    label_grid(axes, list(PLANES), ["Crop", *(method.capitalize() for method in maps)])
     if maps:
         add_attribution_colorbar(fig, axes, cmap)
     fig.savefig(path)
@@ -559,7 +559,9 @@ def mean_figure(
     The background is one real scan (``typical_scan``), because the mean of the crops is blurred by the differences in
     anatomy between the patients.
 
-    Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
+    Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``). The
+    panels are small, so the labels stay readable when the wide figure is scaled to the page. The number of scans per
+    class is printed for the caption.
 
     Args:
         scans: Predicted class to the ``(row, crop)`` of its scans.
@@ -570,16 +572,21 @@ def mean_figure(
     classes = sorted(scans)
     methods = [method for method in PLOTTED_METHODS if any(maps[label].get(method) for label in classes)]
     shape = (1 + len(methods), 3 * len(classes))
-    fig, axes = plt.subplots(*shape, figsize=(3 * shape[1], 3 * shape[0] + 1), squeeze=False, layout="constrained")
+    fig, axes = plt.subplots(*shape, figsize=(1.6 * shape[1], 1.6 * shape[0] + 1), squeeze=False, layout="constrained")
     column_labels = []
     for block, label in enumerate(classes):
         example, image = typical_scan(scans[label])
-        print(f"Background of predicted {LABEL_NAMES[label]}: scan {example['case_id']}", flush=True)
+        n_wrong = sum(row["label"] != row["pred"] for row, _ in scans[label])
+        print(
+            f"Predicted {LABEL_NAMES[label]}: n = {len(scans[label])} ({n_wrong} misclassified), "
+            f"shown on scan {example['case_id']}",
+            flush=True,
+        )
         limits = np.percentile(image, [1, 99])
         planes = centre_planes(image)
         for column, (plane, name) in enumerate(zip(planes, PLANES)):
             axes[0, 3 * block + column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-            column_labels.append(f"Predicted {LABEL_NAMES[label]} (n = {len(scans[label])})\n{name}")
+            column_labels.append(f"Predicted {LABEL_NAMES[label]}\n{name}" if column == 1 else name)
         for row, method in enumerate(methods, start=1):
             if not maps[label].get(method):
                 continue
