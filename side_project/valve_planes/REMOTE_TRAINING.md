@@ -298,7 +298,9 @@ Rollout and gradient work only for the ViT. For the CNN encoder only occlusion i
 Outputs, in `results/runs/<valve>/<run folder name>/attention/`:
 
 * `scans/<valve>_<id>.png`: the maps over the en-face and long-axis planes.
-* `<valve>_mean_maps.png`: the mean map per predicted class. All crops share one orientation, so the maps can be averaged.
+* `<valve>_mean_maps.png`: the mean map per predicted class. All crops share one orientation, so the maps can be
+  averaged. The background is one real scan, the correctly classified one most similar to the mean crop (its id is
+  printed), as the mean crop itself is blurred by the differences in anatomy.
 * `attention_summary.csv`: per map, the share of the attribution within `--slab-mm` of the valve plane and within
   `--radius-mm` of the valve axis, the enrichment over a uniform map (1 = no preference), and the offset of its
   centre of mass from the valve centre.

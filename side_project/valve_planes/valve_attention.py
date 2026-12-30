@@ -489,6 +489,8 @@ def label_grid(axes: np.ndarray, column_labels: list[str], row_labels: list[str]
 def add_attribution_colorbar(fig: Any, axes: np.ndarray, cmap: Any) -> None:
     """Add the labelled colour bar of the attribution maps under the figure.
 
+    It runs from low to high without numbers, as every map is stretched on its own (``display_scale``).
+
     Args:
         fig: The figure.
         axes: Its axes.
@@ -500,7 +502,8 @@ def add_attribution_colorbar(fig: Any, axes: np.ndarray, cmap: Any) -> None:
     colorbar = fig.colorbar(
         ScalarMappable(Normalize(0, 1), cmap), ax=axes, orientation="horizontal", shrink=0.6, aspect=30
     )
-    colorbar.set_label("Attribution (1st to 99.5th percentile of the map)")
+    colorbar.set_ticks([0, 1], labels=["Low", "High"])
+    colorbar.set_label("Importance for the predicted class")
 
 
 def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], path: Path) -> None:
@@ -532,36 +535,58 @@ def overlay_figure(image: np.ndarray, maps: dict[str, np.ndarray], path: Path) -
     plt.close(fig)
 
 
-def mean_figure(images: dict[int, list[np.ndarray]], maps: dict[int, dict[str, list[np.ndarray]]], path: Path) -> None:
-    """Plot the mean crop and the mean normalised map of ``PLOTTED_METHODS`` per class on the three centre planes.
+def typical_scan(scans: list[tuple[dict[str, Any], np.ndarray]]) -> tuple[dict[str, Any], np.ndarray]:
+    """The scan whose crop correlates best with the mean crop, among the correctly classified ones if there are any.
+
+    Args:
+        scans: ``(row, crop)`` of the scans of one predicted class, the row with ``label`` and ``pred``.
+
+    Returns:
+        The ``(row, crop)`` of the typical scan.
+    """
+    mean_crop = np.mean([crop for _, crop in scans], axis=0).ravel()
+    candidates = [scan for scan in scans if scan[0]["label"] == scan[0]["pred"]] or scans
+    return max(candidates, key=lambda scan: np.corrcoef(scan[1].ravel(), mean_crop)[0, 1])
+
+
+def mean_figure(
+    scans: dict[int, list[tuple[dict[str, Any], np.ndarray]]],
+    maps: dict[int, dict[str, list[np.ndarray]]],
+    path: Path,
+) -> None:
+    """Plot the mean normalised map of ``PLOTTED_METHODS`` per class over a typical scan on the three centre planes.
+
+    The background is one real scan (``typical_scan``), because the mean of the crops is blurred by the differences in
+    anatomy between the patients.
 
     Each mean map is stretched between its 1st and 99.5th percentile over the whole crop (``display_scale``).
 
     Args:
-        images: Class to its crops.
+        scans: Predicted class to the ``(row, crop)`` of its scans.
         maps: Class to method to its maps, each normalised to a positive sum of 1.
         path: PNG to write.
     """
     plt, _, cmap = figure_tools()
-    classes = sorted(images)
+    classes = sorted(scans)
     methods = [method for method in PLOTTED_METHODS if any(maps[label].get(method) for label in classes)]
     shape = (1 + len(methods), 3 * len(classes))
     fig, axes = plt.subplots(*shape, figsize=(3 * shape[1], 3 * shape[0] + 1), squeeze=False, layout="constrained")
     column_labels = []
     for block, label in enumerate(classes):
-        mean_image = np.mean(images[label], axis=0)
-        limits = np.percentile(mean_image, [1, 99])
-        planes = centre_planes(mean_image)
+        example, image = typical_scan(scans[label])
+        print(f"Background of predicted {LABEL_NAMES[label]}: scan {example['case_id']}", flush=True)
+        limits = np.percentile(image, [1, 99])
+        planes = centre_planes(image)
         for column, (plane, name) in enumerate(zip(planes, PLANES)):
             axes[0, 3 * block + column].imshow(plane, cmap="gray", vmin=limits[0], vmax=limits[1], origin="lower")
-            column_labels.append(f"Predicted {LABEL_NAMES[label]} (n = {len(images[label])})\n{name}")
+            column_labels.append(f"Predicted {LABEL_NAMES[label]} (n = {len(scans[label])})\n{name}")
         for row, method in enumerate(methods, start=1):
             if not maps[label].get(method):
                 continue
             stretched = display_scale(np.mean(maps[label][method], axis=0))
             for column, (plane, heat) in enumerate(zip(planes, centre_planes(stretched))):
                 draw_overlay(axes[row, 3 * block + column], plane, heat, limits, cmap)
-    label_grid(axes, column_labels, ["Mean crop", *(method.capitalize() for method in methods)])
+    label_grid(axes, column_labels, ["Example scan", *(f"Mean {method}" for method in methods)])
     if methods:
         add_attribution_colorbar(fig, axes, cmap)
     fig.savefig(path)
@@ -609,19 +634,19 @@ def replot(out_dir: Path, valve: str) -> None:
     codes = {name: code for code, name in LABEL_NAMES.items()}
     with open(out_dir / "attention_summary.csv", newline="") as file:
         rows = list(csv.DictReader(file))
-    images: dict[int, list[np.ndarray]] = defaultdict(list)
+    scans_of_class: dict[int, list[tuple[dict[str, Any], np.ndarray]]] = defaultdict(list)
     class_maps: dict[int, dict[str, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
     for row in rows:
         saved = np.load(out_dir / "maps" / f"{row['case_id']}.npz")
         crop = saved["image"].astype(np.float32)
         maps = {method: saved[method].astype(np.float32) for method in METHODS if method in saved.files}
         target = codes[row["pred"]]
-        images[target].append(crop)
+        scans_of_class[target].append((row, crop))
         for method, attribution in maps.items():
             add_class_map(class_maps, target, method, attribution)
         figure_path = out_dir / "scans" / f"{valve}_{row['case_id']}.png"
         overlay_figure(crop, maps, figure_path)
-    mean_figure(images, class_maps, out_dir / f"{valve}_mean_maps.png")
+    mean_figure(scans_of_class, class_maps, out_dir / f"{valve}_mean_maps.png")
     print(f"Redrew {len(rows)} scan figures and the mean maps in {out_dir}", flush=True)
 
 
@@ -645,7 +670,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
     for scan in manifest["scans"]:
         by_fold[scan["fold"]].append(scan)
     rows: list[dict[str, Any]] = []
-    images: dict[int, list[np.ndarray]] = defaultdict(list)
+    scans_of_class: dict[int, list[tuple[dict[str, Any], np.ndarray]]] = defaultdict(list)
     class_maps: dict[int, dict[str, list[np.ndarray]]] = defaultdict(lambda: defaultdict(list))
     regions = None
     done = 0
@@ -683,7 +708,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
                 row.update({f"{method}_{name}": round(value, 4) for name, value in stats.items()})
                 add_class_map(class_maps, target, method, attribution)
             rows.append(row)
-            images[target].append(crop)
+            scans_of_class[target].append((row, crop))
 
             correct = "correct" if row["label"] == row["pred"] else "WRONG"
             figure_path = out_dir / "scans" / f"{manifest['valve']}_{scan['case_id']}.png"
@@ -707,7 +732,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
-    mean_figure(images, class_maps, out_dir / f"{manifest['valve']}_mean_maps.png")
+    mean_figure(scans_of_class, class_maps, out_dir / f"{manifest['valve']}_mean_maps.png")
 
 
 if __name__ == "__main__":

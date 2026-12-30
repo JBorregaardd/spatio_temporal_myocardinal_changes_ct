@@ -180,3 +180,14 @@ def test_replot_redraws_the_figures_from_the_saved_maps(tmp_path: Path) -> None:
     va.replot(tmp_path, "mitral")
     assert {path.name for path in (tmp_path / "scans").iterdir()} == {"mitral_a.png", "mitral_b.png"}
     assert (tmp_path / "mitral_mean_maps.png").exists()
+
+
+def test_typical_scan_is_the_correct_scan_closest_to_the_mean() -> None:
+    pattern = np.random.default_rng(0).random((6, 6, 6))
+    scans = [
+        ({"case_id": "wrong", "label": "open", "pred": "closed"}, pattern),
+        ({"case_id": "typical", "label": "closed", "pred": "closed"}, pattern + 0.01 * pattern**2),
+        ({"case_id": "odd", "label": "closed", "pred": "closed"}, 1 - pattern**3),
+    ]
+    assert va.typical_scan(scans)[0]["case_id"] == "typical"
+    assert va.typical_scan(scans[:1])[0]["case_id"] == "wrong"
