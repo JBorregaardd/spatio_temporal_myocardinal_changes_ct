@@ -6,8 +6,9 @@
 # (CGPS1_META_DATA_FILE, CGPS10_META_DATA_FILE) via load_demographics of measurements/main_statistics_df.py. Height and weight are missing
 # for most CGPS1 subjects; nothing is imputed: every statistic uses the subjects with a value, and the number missing is given in the
 # table and every figure. BMI = weight / height², BSA with the Du Bois formula. The time between the examinations (age at CGPS10 - age at
-# CGPS1) is a row of the table, and the links whose sex differs between the examinations are printed.
-# Saves in <PROJECT_ROOT>/reports/statistical_analysis/demographics/: table1.csv (N, women and mean ± SD; median [IQR] of every variable
+# CGPS1) is a row of the table; the number of links per sex change (men -> women, women -> men, ...) and the links
+# whose sex differs are printed.
+# Saves in <PROJECT_ROOT>/reports/figures/statistical_analysis/demographics/: table1.csv (N, women and mean ± SD; median [IQR] of every variable
 # per dataset, for all, men and women, with the number missing), missing.png (subjects with and without each value), distributions.png
 # (box plots per sex and dataset with the number with a value and missing) and age_pyramid.png.
 # e.g. uv run initial_data_investigation/demographics_analysis.py
@@ -61,8 +62,9 @@ VARIABLES = {
 }
 PLOT_VARIABLES = ["age", "height_cm", "weight_kg", "bmi"]
 MISSING_VARIABLES = {"sex": "Sex", "age": "Age", "height_cm": "Height", "weight_kg": "Weight"}
-DATASET_COLORS = {"CGPS1": to_hex(SEQUENTIAL_CMAP(0.5)), "CGPS10": PALETTE[0]}
-OUTPUT_DIR = Path("reports", "statistical_analysis", "demographics")
+DATASET_COLORS = {"CGPS1": to_hex(SEQUENTIAL_CMAP(0.4)), "CGPS10": PALETTE[0]}
+DATASET_FILLS = {"CGPS1": light(DATASET_COLORS["CGPS1"], 0.6), "CGPS10": light(DATASET_COLORS["CGPS10"], 0.3)}
+OUTPUT_DIR = Path("reports", "figures", "statistical_analysis", "demographics")
 OUTLIER_IQR = 3.0
 AGE_BIN_YEARS = 5
 
@@ -192,6 +194,30 @@ def linked_pairs(table: pd.DataFrame, links: pd.DataFrame) -> pd.DataFrame:
     return pairs.reset_index(drop=True)
 
 
+def sex_changes(pairs: pd.DataFrame) -> pd.DataFrame:
+    """How many linked subjects keep or change their sex between CGPS1 and CGPS10.
+
+    Args:
+        pairs: Output of ``linked_pairs``.
+
+    Returns:
+        One row per change (``Men -> Men``, ``Men -> Women``, ``Women -> Men``, ``Women -> Women`` and ``Missing at
+        either``) with the number of links.
+    """
+    names = {0.0: "Men", 1.0: "Women"}
+    both = pairs[["sex_CGPS1", "sex_CGPS10"]].notna().all(axis=1)
+    rows = [
+        {
+            "CGPS1 -> CGPS10": f"{names[before]} -> {names[after]}",
+            "links": int(((pairs["sex_CGPS1"] == before) & (pairs["sex_CGPS10"] == after)).sum()),
+        }
+        for before in names
+        for after in names
+    ]
+    rows.append({"CGPS1 -> CGPS10": "Missing at either", "links": int((~both).sum())})
+    return pd.DataFrame(rows)
+
+
 def axis_range(values: pd.Series) -> tuple[float, float]:
     """The values within ``OUTLIER_IQR`` IQRs of the quartiles, so a few implausible values do not squash a panel.
 
@@ -287,7 +313,7 @@ def plot_distributions(table: pd.DataFrame, path: Path) -> None:
                     widths=0.6,
                     showfliers=False,
                     patch_artist=True,
-                    boxprops={"facecolor": light(color), "edgecolor": color, "linewidth": 1.3},
+                    boxprops={"facecolor": DATASET_FILLS[dataset], "edgecolor": color, "linewidth": 1.3},
                     medianprops={"color": TEXT_COLOR, "linewidth": 1.6},
                     whiskerprops={"color": color, "linewidth": 1.1},
                     capprops={"color": color, "linewidth": 1.1},
@@ -309,7 +335,7 @@ def plot_distributions(table: pd.DataFrame, path: Path) -> None:
         ax.grid(axis="y")
     handles = [
         *(
-            Patch(facecolor=light(DATASET_COLORS[dataset]), edgecolor=DATASET_COLORS[dataset], label=dataset)
+            Patch(facecolor=DATASET_FILLS[dataset], edgecolor=DATASET_COLORS[dataset], label=dataset)
             for dataset in DATASETS
         ),
         Line2D([], [], linestyle="none", label="Numbers below a box: n with a value (n missing)"),
@@ -411,8 +437,9 @@ if __name__ == "__main__":
     output_dir = Path(args.output_dir) if args.output_dir else Path(root) / OUTPUT_DIR
     pairs = write_results(table, links, output_dir)
 
-    disagree = pairs[pairs["sex_agrees"] == False]  # noqa: E712
     print(f"{len(links)} linked subjects")
+    print(sex_changes(pairs).to_string(index=False))
+    disagree = pairs[pairs["sex_agrees"] == False]  # noqa: E712
     if not disagree.empty:
         print(f"WARNING: sex differs between CGPS1 and CGPS10 for {len(disagree)} links:")
         print(disagree[["CGPS1", "CGPS10", "sex_CGPS1", "sex_CGPS10"]].to_string(index=False))

@@ -114,8 +114,8 @@
     subjects in the output folders) is described with `uv run initial_data_investigation/demographics_analysis.py`: sex
     and age (translation table), height, weight, BMI and BSA (`CGPS1_META_DATA_FILE`, `CGPS10_META_DATA_FILE`; most
     CGPS1 subjects have no height or weight, nothing is imputed) per dataset, for all, men and women, with the number
-    missing in the table and every figure, and the years between the examinations; links whose sex differs are printed.
-    Saved in `reports/statistical_analysis/demographics/` (`table1.csv`, `missing.png`, `distributions.png`,
+    missing in the table and every figure, and the years between the examinations; the number of links per sex change (e.g. women to men) is printed.
+    Saved in `reports/figures/statistical_analysis/demographics/` (`table1.csv`, `missing.png`, `distributions.png`,
     `age_pyramid.png`).
 * Repeated measures statistics between CGPS1 (baseline) and CGPS10 (follow-up) live in `repeated_measures/`. The
     spaghetti plot (women and men side by side in one figure, `spaghetti_<measurement>.png`) is made with
