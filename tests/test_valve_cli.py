@@ -294,20 +294,18 @@ def test_cli_errors_without_predictions_explains(env: tuple[Path, Path]) -> None
     assert "valve.py test mitral" in " ".join(result.output.split())
 
 
-def test_gallery_rows_misclassified_with_references() -> None:
+def test_example_rows_reference_uncertain_and_confident_error() -> None:
     rows = [
         {"case_id": "A", "label": 0, "pred": 0, "p_open": 0.05},
-        {"case_id": "B", "label": 0, "pred": 0, "p_open": 0.3},
+        {"case_id": "B", "label": 0, "pred": 0, "p_open": 0.45},
         {"case_id": "C", "label": 0, "pred": 1, "p_open": 0.6},
-        {"case_id": "D", "label": 1, "pred": 1, "p_open": 0.97},
+        {"case_id": "D", "label": 0, "pred": 1, "p_open": 0.9},
+        {"case_id": "E", "label": 1, "pred": 1, "p_open": 0.99},
     ]
-    chosen = valve.gallery_rows(rows, show_all=False, reference=True)
-    assert [(kind, row["case_id"]) for kind, row in chosen] == [
-        ("reference", "A"),
-        ("misclassified", "C"),
-        ("reference", "D"),
-    ]
-    assert len(valve.gallery_rows(rows, show_all=True, reference=True)) == 4
+    chosen = [(name, row["case_id"]) for name, row in valve.example_rows(rows)]
+    assert chosen == [("Reference", "A"), ("Uncertain", "B"), ("Confident error", "D")]
+    assert [name for name, _ in valve.example_rows(rows[:2])] == ["Reference", "Uncertain"]
+    assert valve.example_rows([]) == []
 
 
 def test_crop_mid_slices_orientation() -> None:
@@ -324,7 +322,6 @@ def test_crop_mid_slices_orientation() -> None:
 def test_cli_plots_writes_all_figures(env: tuple[Path, Path]) -> None:
     import blosc2
     import numpy as np
-    from PIL import Image
 
     data_dir, glovita_dir = env
     fold = make_run(glovita_dir / "experiments", RUN_NAME, str(data_dir / "crops" / "mitral"), [0.6, 0.9], done=True)
@@ -337,16 +334,12 @@ def test_cli_plots_writes_all_figures(env: tuple[Path, Path]) -> None:
     }
     (fold / "metrics.json").write_text(json.dumps(history))
     write_predictions(fold / "test_predictions.csv", [("S1", 0, 0, 0.1), ("S2", 0, 1, 0.7), ("S3", 1, 1, 0.9)])
-    planes = data_dir / "valve_planes"
-    planes.mkdir()
-    for view in ("en_face", "long_axis_a", "long_axis_b"):
-        Image.fromarray(np.full((20, 20), 128, dtype=np.uint8)).save(planes / f"S2_mitral_{view}.png")
     (data_dir / "crops" / "mitral" / "images").mkdir(parents=True)
     blosc2.asarray(np.zeros((1, 8, 8, 8), dtype=np.float32), urlpath=str(data_dir / "crops/mitral/images/S2.b2nd"))
 
     result = CliRunner().invoke(valve.app, ["plots", "mitral"])
     assert result.exit_code == 0, result.output
-    for name in ("mitral_training_curves.png", "mitral_confusion_matrix.png", "mitral_misclassified_scans.png"):
+    for name in ("mitral_training_curves.png", "mitral_confusion_matrix.png", "mitral_example_scans.png"):
         assert (data_dir.parent / "results" / "runs" / "mitral" / fold.parent.name / "plots" / name).stat().st_size > 0
 
 

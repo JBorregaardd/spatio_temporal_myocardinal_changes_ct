@@ -1041,45 +1041,39 @@ def load_blinded_key(paths: Paths) -> dict[str, dict[str, str]]:
         return {row["scan_id"]: row for row in csv.DictReader(file)}
 
 
-def gallery_rows(rows: list[dict[str, Any]], show_all: bool, reference: bool) -> list[tuple[str, dict[str, Any]]]:
-    """Choose the test scans for the gallery, sorted by predicted probability of open.
+def example_rows(rows: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Choose the three test scans of the example figure by a fixed rule, so they are not picked by hand.
 
     Args:
         rows: Per-scan predictions from ``read_predictions``.
-        show_all: Include every test scan instead of only the misclassified ones.
-        reference: Add the most confidently correct closed and open scan for comparison.
 
     Returns:
-        ``(kind, row)`` pairs with kind ``misclassified``, ``correct`` or ``reference``.
+        ``(name, row)`` pairs: ``Reference`` (the most confident correct scan, with the same manual label as the
+        confident error), ``Uncertain`` (P(open) closest to 0.5, right or wrong) and ``Confident error`` (the
+        misclassified scan with P(open) furthest from 0.5). A scan is used once; a row without a candidate is left out.
     """
-    chosen = [
-        ("misclassified" if row["label"] != row["pred"] else "correct", row)
-        for row in rows
-        if show_all or row["label"] != row["pred"]
-    ]
-    if reference and not show_all:
-        correct = [row for row in rows if row["label"] == row["pred"]]
-        closed = [row for row in correct if row["label"] == 0]
-        opened = [row for row in correct if row["label"] == 1]
-        if closed:
-            chosen.insert(0, ("reference", min(closed, key=lambda row: row["p_open"])))
-        if opened:
-            chosen.append(("reference", max(opened, key=lambda row: row["p_open"])))
-    return chosen
+
+    def confidence(row: dict[str, Any]) -> float:
+        return abs(row["p_open"] - 0.5)
+
+    wrong = [row for row in rows if row["label"] != row["pred"]]
+    error = max(wrong, key=confidence, default=None)
+    correct = [row for row in rows if row["label"] == row["pred"]]
+    same_label = [row for row in correct if error is not None and row["label"] == error["label"]]
+    reference = max(same_label or correct, key=confidence, default=None)
+    uncertain = min((row for row in rows if row is not error and row is not reference), key=confidence, default=None)
+    chosen = (("Reference", reference), ("Uncertain", uncertain), ("Confident error", error))
+    return [(name, row) for name, row in chosen if row is not None]
 
 
 @app.command()
 def plots(
     valve: Valve = typer.Argument(..., help="Valve of the run."),
     run: Optional[str] = typer.Option(None, help="Run folder name or a unique part of it; default: the latest run."),
-    show_all: bool = typer.Option(False, "--all", help="Gallery of every test scan, not only the misclassified ones."),
-    reference: bool = typer.Option(True, help="Add the most confidently correct closed and open scan to the gallery."),
-    show_phase: bool = typer.Option(False, help="Unblind: add patient and phase from blinded_key.csv to the gallery."),
+    show_all: bool = typer.Option(False, "--all", help="Show every test scan instead of the three examples."),
 ) -> None:
-    """Plot the training curves and, after `test`, the confusion matrix and a gallery of the misclassified scans."""
+    """Plot the training curves and, after `test`, the confusion matrix and three example scans."""
     import blosc2
-    import numpy as np
-    from PIL import Image
 
     import valve_plots as figures
 
@@ -1123,36 +1117,22 @@ def plots(
         )
         written.append(confusion_path)
 
-        key = load_blinded_key(paths) if show_phase else {}
-        entries = []
-        for kind, row in gallery_rows(rows, show_all, reference):
-            case_id = row["case_id"]
-            text = f"{case_id} · manual label {LABEL_NAMES[row['label']]} · predicted {LABEL_NAMES[row['pred']]}"
-            text += f" · P(open) {row['p_open']:.2f}"
-            if case_id in key:
-                text += f" · patient {key[case_id]['patient_id']}, {key[case_id]['phase']}"
-            views = []
-            for view in ("en_face", "long_axis_a", "long_axis_b"):
-                png = paths.planes_dir / f"{case_id}_{valve.value}_{view}.png"
-                views.append(np.asarray(Image.open(png)) if png.exists() else None)
-            crop_path = paths.crops(valve.value) / "images" / f"{case_id}.b2nd"
-            crop_slices = figures.crop_mid_slices(blosc2.open(str(crop_path))[:]) if crop_path.exists() else []
-            flag, color = {
-                "misclassified": ("misclassified", figures.CRITICAL),
-                "correct": ("correct", figures.GOOD),
-                "reference": ("reference", figures.INK_MUTED),
-            }[kind]
-            entries.append(figures.GalleryEntry(text, flag, color, views, crop_slices))
-        if entries and (show_all or any(kind == "misclassified" for kind, _ in gallery_rows(rows, False, False))):
-            gallery_path = out_dir / f"{valve.value}_{'test' if show_all else 'misclassified'}_scans.png"
-            n_wrong = sum(row["label"] != row["pred"] for row in rows)
-            console.print(f"{n_wrong} of {len(rows)} test scans misclassified")
-            if not any(view is not None for entry in entries for view in entry.views):
-                console.print(f"[yellow]No labelling PNGs found in {paths.planes_dir} (set VALVE_PLANES_DIR).[/yellow]")
-            figures.plot_scan_gallery(entries, gallery_path)
-            written.append(gallery_path)
+        if show_all:
+            chosen = [("Correct" if row["label"] == row["pred"] else "Misclassified", row) for row in rows]
         else:
-            console.print("No misclassified test scans, so no gallery.")
+            chosen = example_rows(rows)
+        entries = []
+        console.print("Scans in the figure from top to bottom (the ids are not in the figure):")
+        for name, row in chosen:
+            crop_path = paths.crops(valve.value) / "images" / f"{row['case_id']}.b2nd"
+            crop_slices = figures.crop_mid_slices(blosc2.open(str(crop_path))[:]) if crop_path.exists() else []
+            label, pred = LABEL_NAMES[row["label"]], LABEL_NAMES[row["pred"]]
+            description = f"Manual label: {label}\nPredicted: {pred}\nP(open) = {row['p_open']:.2f}"
+            entries.append(figures.GalleryEntry(name, description, crop_slices))
+            console.print(f"  {name}: {row['case_id']}, label {label}, predicted {pred}, P(open) {row['p_open']:.3f}")
+        gallery_path = out_dir / f"{valve.value}_{'test' if show_all else 'example'}_scans.png"
+        figures.plot_scan_gallery(entries, gallery_path)
+        written.append(gallery_path)
     console.print("Plots written:\n" + "\n".join(f"  {path}" for path in written))
 
 

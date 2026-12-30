@@ -356,15 +356,11 @@ start with the valve, `aortic_` or `mitral_`:
   validation loss per epoch, and next to it the validation metric that selects the checkpoint (balanced accuracy), with
   the best checkpoint marked. Works during and after training, before `test`.
 - `<valve>_confusion_matrix.png`: the test confusion matrix with counts and the share of each true class (after `test`).
-- `<valve>_misclassified_scans.png`: one row per misclassified test scan with the three labelling views (as shown in
-  `label_valves.py`) and the same three central slices of the 3D crop the model saw, plus the manual label, the
-  prediction and P(open). The most confidently correct closed and open test scans are added as references
-  (`--no-reference` to leave them out). Use it to judge whether the label was wrong, the scan is genuinely unclear, or
-  the model failed. `--all` shows every test scan (`<valve>_test_scans.png`); `--show-phase` adds patient and phase.
-
-The labelling PNGs are read from `<VALVE_DATA_DIR>/valve_planes`; set `VALVE_PLANES_DIR` in `.env` if they are
-elsewhere. The model-input slices are single slices, while the long-axis labelling views are averaged over a thin slab,
-so they look slightly noisier.
+- `<valve>_example_scans.png`: three test scans with the central slices of the 3D crop the model saw (en face, long
+  axis A and B), the manual label, the prediction and P(open): a reference (the most confident correct scan with the
+  same label as the confident error), the most uncertain scan (P(open) closest to 0.5, right or wrong) and the most
+  confident error. The scan ids are printed in the terminal and are not in the figure, so it can be published. `--all`
+  shows every test scan instead (`<valve>_test_scans.png`).
 
 ### Checking the labels with the model
 
