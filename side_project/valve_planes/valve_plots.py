@@ -116,6 +116,8 @@ def plot_training_curves(history: dict[str, list[dict[str, Any]]], best_metric: 
 def plot_confusion_matrix(metrics: dict[str, Any], out_path: Path) -> None:
     """Plot the test confusion matrix with counts and the share of each true class.
 
+    The cells are shaded by that share, which is written in them, so there is no colour bar.
+
     Args:
         metrics: Output of ``valve.compute_metrics`` (``confusion``, ``n`` and the metric values).
         out_path: PNG file to write.
@@ -126,7 +128,7 @@ def plot_confusion_matrix(metrics: dict[str, Any], out_path: Path) -> None:
     shares = counts / np.maximum(counts.sum(axis=1, keepdims=True), 1)
 
     figure, axis = plt.subplots(figsize=(5.6, 5.6), layout="constrained")
-    image = axis.imshow(shares, cmap=SEQUENTIAL_CMAP, vmin=0, vmax=1)
+    axis.imshow(shares, cmap=SEQUENTIAL_CMAP, vmin=0, vmax=1)
     for row in range(counts.shape[0]):
         for column in range(counts.shape[1]):
             color = BACKGROUND if shares[row, column] > 0.55 else TEXT_COLOR
@@ -145,8 +147,6 @@ def plot_confusion_matrix(metrics: dict[str, Any], out_path: Path) -> None:
     axis.set_yticks(np.arange(-0.5, len(true_names)), minor=True)
     axis.grid(which="minor", color=BACKGROUND, linewidth=3)
     axis.tick_params(which="minor", length=0)
-    colorbar = figure.colorbar(image, ax=axis, orientation="horizontal", shrink=0.8, aspect=30)
-    colorbar.set_label("Share of the true state")
     figure.savefig(out_path)
     plt.close(figure)
 

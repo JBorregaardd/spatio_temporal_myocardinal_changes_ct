@@ -24,8 +24,8 @@ It runs with GloViTa's Python, from the GloViTa clone, on the manifest written b
     .venv/bin/python ~/spatio_temporal_myocardinal_changes_ct/side_project/valve_planes/valve_attention.py \
         <manifest.json> <output folder>
 
-``--replot <output folder>`` redraws the figures from the saved maps without the model (any Python with numpy,
-matplotlib and torch).
+``--replot <output folder> <valve>`` redraws the figures from the saved maps without the model (any Python with numpy,
+matplotlib and torch). The figure names start with the valve (``aortic_`` or ``mitral_``).
 """
 from __future__ import annotations
 
@@ -599,11 +599,12 @@ def add_class_map(
         class_maps[target][method].append(positive / positive.sum())
 
 
-def replot(out_dir: Path) -> None:
+def replot(out_dir: Path, valve: str) -> None:
     """Redraw all figures from the saved maps (``maps/*.npz``) without running the model again.
 
     Args:
         out_dir: Output folder of an earlier run, with ``attention_summary.csv`` and ``maps/``.
+        valve: Valve of the run, the prefix of the figure names.
     """
     codes = {name: code for code, name in LABEL_NAMES.items()}
     with open(out_dir / "attention_summary.csv", newline="") as file:
@@ -618,9 +619,9 @@ def replot(out_dir: Path) -> None:
         images[target].append(crop)
         for method, attribution in maps.items():
             add_class_map(class_maps, target, method, attribution)
-        figure_path = out_dir / "scans" / f"{row['case_id']}.png"
+        figure_path = out_dir / "scans" / f"{valve}_{row['case_id']}.png"
         overlay_figure(crop, maps, figure_path)
-    mean_figure(images, class_maps, out_dir / "mean_maps.png")
+    mean_figure(images, class_maps, out_dir / f"{valve}_mean_maps.png")
     print(f"Redrew {len(rows)} scan figures and the mean maps in {out_dir}", flush=True)
 
 
@@ -629,8 +630,8 @@ def main(manifest_path: Path, out_dir: Path) -> None:
 
     Args:
         manifest_path: JSON with ``run_dir``, ``dataset_dir``, ``methods``, ``patch``, ``stride``, ``baseline``,
-            ``batch_size``, ``slab_mm``, ``radius_mm``, ``voxel_mm``, ``nifti``, ``title`` and ``scans`` (each with
-            ``case_id``, ``fold``, ``label`` and ``title``).
+            ``batch_size``, ``slab_mm``, ``radius_mm``, ``voxel_mm``, ``nifti``, ``valve``, ``title`` and ``scans``
+            (each with ``case_id``, ``fold``, ``label`` and ``title``).
         out_dir: Folder for the outputs.
     """
     manifest = json.loads(manifest_path.read_text())
@@ -685,7 +686,7 @@ def main(manifest_path: Path, out_dir: Path) -> None:
             images[target].append(crop)
 
             correct = "correct" if row["label"] == row["pred"] else "WRONG"
-            figure_path = out_dir / "scans" / f"{scan['case_id']}.png"
+            figure_path = out_dir / "scans" / f"{manifest['valve']}_{scan['case_id']}.png"
             overlay_figure(crop, maps, figure_path)
             np.savez_compressed(
                 out_dir / "maps" / f"{scan['case_id']}.npz",
@@ -706,14 +707,14 @@ def main(manifest_path: Path, out_dir: Path) -> None:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
-    mean_figure(images, class_maps, out_dir / "mean_maps.png")
+    mean_figure(images, class_maps, out_dir / f"{manifest['valve']}_mean_maps.png")
 
 
 if __name__ == "__main__":
     import sys
 
-    if len(sys.argv) == 3 and sys.argv[1] == "--replot":
-        replot(Path(sys.argv[2]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--replot":
+        replot(Path(sys.argv[2]), sys.argv[3])
     elif len(sys.argv) == 3:
         main(Path(sys.argv[1]), Path(sys.argv[2]))
     else:

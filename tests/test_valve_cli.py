@@ -346,7 +346,7 @@ def test_cli_plots_writes_all_figures(env: tuple[Path, Path]) -> None:
 
     result = CliRunner().invoke(valve.app, ["plots", "mitral"])
     assert result.exit_code == 0, result.output
-    for name in ("training_curves.png", "confusion_matrix.png", "misclassified_scans.png"):
+    for name in ("mitral_training_curves.png", "mitral_confusion_matrix.png", "mitral_misclassified_scans.png"):
         assert (data_dir.parent / "results" / "runs" / "mitral" / fold.parent.name / "plots" / name).stat().st_size > 0
 
 
@@ -359,8 +359,8 @@ def test_cli_plots_writes_one_curve_per_fold(env: tuple[Path, Path]) -> None:
     assert result.exit_code == 0, result.output
     plots = data_dir.parent / "results" / "runs" / "aortic" / RUN_NAME / "plots"
     assert sorted(path.name for path in plots.glob("*.png")) == [
-        "training_curves_fold0.png",
-        "training_curves_fold1.png",
+        "aortic_training_curves_fold0.png",
+        "aortic_training_curves_fold1.png",
     ]
 
 

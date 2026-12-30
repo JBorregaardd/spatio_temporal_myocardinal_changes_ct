@@ -297,8 +297,8 @@ Rollout and gradient work only for the ViT. For the CNN encoder only occlusion i
 
 Outputs, in `results/runs/<valve>/<run folder name>/attention/`:
 
-* `scans/<id>.png`: the maps over the en-face and long-axis planes.
-* `mean_maps.png`: the mean map per predicted class. All crops share one orientation, so the maps can be averaged.
+* `scans/<valve>_<id>.png`: the maps over the en-face and long-axis planes.
+* `<valve>_mean_maps.png`: the mean map per predicted class. All crops share one orientation, so the maps can be averaged.
 * `attention_summary.csv`: per map, the share of the attribution within `--slab-mm` of the valve plane and within
   `--radius-mm` of the valve axis, the enrichment over a uniform map (1 = no preference), and the offset of its
   centre of mass from the valve centre.
@@ -347,17 +347,18 @@ uv run side_project/valve_planes/valve.py errors mitral
 uv run side_project/valve_planes/valve.py plots mitral
 ```
 
-Writes PNGs to `results/runs/<valve>/<run folder name>/plots/` (open them in VS Code over SSH):
+Writes PNGs to `results/runs/<valve>/<run folder name>/plots/` (open them in VS Code over SSH). The file names
+start with the valve, `aortic_` or `mitral_`:
 
-- `training_curves_fold<k>.png`, one per fold (`training_curves.png` without cross-validation): training and
+- `<valve>_training_curves_fold<k>.png`, one per fold (`<valve>_training_curves.png` without cross-validation): training and
   validation loss per epoch, and next to it the validation metric that selects the checkpoint (balanced accuracy), with
   the best checkpoint marked. Works during and after training, before `test`.
-- `confusion_matrix.png`: the test confusion matrix with counts and the share of each true class (after `test`).
-- `misclassified_scans.png`: one row per misclassified test scan with the three labelling views (as shown in
+- `<valve>_confusion_matrix.png`: the test confusion matrix with counts and the share of each true class (after `test`).
+- `<valve>_misclassified_scans.png`: one row per misclassified test scan with the three labelling views (as shown in
   `label_valves.py`) and the same three central slices of the 3D crop the model saw, plus the manual label, the
   prediction and P(open). The most confidently correct closed and open test scans are added as references
   (`--no-reference` to leave them out). Use it to judge whether the label was wrong, the scan is genuinely unclear, or
-  the model failed. `--all` shows every test scan (`test_scans.png`); `--show-phase` adds patient and phase.
+  the model failed. `--all` shows every test scan (`<valve>_test_scans.png`); `--show-phase` adds patient and phase.
 
 The labelling PNGs are read from `<VALVE_DATA_DIR>/valve_planes`; set `VALVE_PLANES_DIR` in `.env` if they are
 elsewhere. The model-input slices are single slices, while the long-axis labelling views are averaged over a thin slab,

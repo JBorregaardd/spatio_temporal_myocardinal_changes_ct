@@ -1100,9 +1100,9 @@ def plots(
         history = read_json(fold.path / "metrics.json")
         if history is None:
             continue
-        curves_path = out_dir / "training_curves.png"
+        curves_path = out_dir / f"{valve.value}_training_curves.png"
         if cross_validated:
-            curves_path = out_dir / f"training_curves_fold{fold.path.name}.png"
+            curves_path = out_dir / f"{valve.value}_training_curves_fold{fold.path.name}.png"
         figures.plot_training_curves(history, best_metric, curves_path)
         written.append(curves_path)
 
@@ -1113,7 +1113,7 @@ def plots(
         )
     else:
         rows = sorted(read_predictions(csv_path), key=lambda row: row["p_open"])
-        confusion_path = out_dir / "confusion_matrix.png"
+        confusion_path = out_dir / f"{valve.value}_confusion_matrix.png"
         metrics = compute_metrics(rows)
         figures.plot_confusion_matrix(metrics, confusion_path)
         values = [("F1", "f1_macro"), ("balanced accuracy", "balanced_accuracy"), ("AUROC", "auroc")]
@@ -1144,7 +1144,7 @@ def plots(
             }[kind]
             entries.append(figures.GalleryEntry(text, flag, color, views, crop_slices))
         if entries and (show_all or any(kind == "misclassified" for kind, _ in gallery_rows(rows, False, False))):
-            gallery_path = out_dir / ("test_scans.png" if show_all else "misclassified_scans.png")
+            gallery_path = out_dir / f"{valve.value}_{'test' if show_all else 'misclassified'}_scans.png"
             n_wrong = sum(row["label"] != row["pred"] for row in rows)
             console.print(f"{n_wrong} of {len(rows)} test scans misclassified")
             if not any(view is not None for entry in entries for view in entry.views):
@@ -1663,7 +1663,8 @@ def attention(
     if replot:
         out_dir = results_dir / "attention"
         require(out_dir / "attention_summary.csv", f"Run `valve.py attention {valve.value}` first.")
-        if launch([sys.executable, str(HERE / "valve_attention.py"), "--replot", str(out_dir)], HERE, None):
+        command = [sys.executable, str(HERE / "valve_attention.py"), "--replot", str(out_dir), valve.value]
+        if launch(command, HERE, None):
             raise typer.Exit(1)
         return
     crops_dir = paths.crops(valve.value)
@@ -1696,7 +1697,7 @@ def attention(
     manifest = {
         "run_dir": str(selected.path), "dataset_dir": str(dataset_dir), "methods": methods, "patch": patch,
         "stride": stride, "baseline": baseline, "batch_size": batch_size, "slab_mm": slab_mm, "radius_mm": radius_mm,
-        "voxel_mm": 0.5, "nifti": nifti, "title": f"{valve.value}, run {selected.short_name}",
+        "voxel_mm": 0.5, "nifti": nifti, "valve": valve.value, "title": f"{valve.value}, run {selected.short_name}",
         "scans": [
             {"case_id": scan, "fold": fold, "label": labels[scan], "title": scan_title(scan, key)}
             for scan, fold in folds.items()
@@ -1710,7 +1711,7 @@ def attention(
         raise typer.Exit(1)
 
     print_attention_summary(out_dir / "attention_summary.csv", valve.value, methods)
-    console.print(f"Figures: {out_dir / 'scans'}\n         {out_dir / 'mean_maps.png'}")
+    console.print(f"Figures: {out_dir / 'scans'}\n         {out_dir / f'{valve.value}_mean_maps.png'}")
     console.print(f"Table:   {out_dir / 'attention_summary.csv'}")
 
 

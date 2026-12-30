@@ -177,6 +177,6 @@ def test_replot_redraws_the_figures_from_the_saved_maps(tmp_path: Path) -> None:
     for case_id in ("a", "b"):
         maps = {method: np.random.rand(16, 16, 16).astype(np.float16) for method in va.METHODS}
         np.savez(tmp_path / "maps" / f"{case_id}.npz", image=np.random.rand(16, 16, 16).astype(np.float16), **maps)
-    va.replot(tmp_path)
-    assert {path.name for path in (tmp_path / "scans").iterdir()} == {"a.png", "b.png"}
-    assert (tmp_path / "mean_maps.png").exists()
+    va.replot(tmp_path, "mitral")
+    assert {path.name for path in (tmp_path / "scans").iterdir()} == {"mitral_a.png", "mitral_b.png"}
+    assert (tmp_path / "mitral_mean_maps.png").exists()
