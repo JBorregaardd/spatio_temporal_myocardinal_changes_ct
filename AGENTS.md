@@ -135,11 +135,20 @@
     (CGPS10 - CGPS1) of every patient summary feature is computed with `uv run repeated_measures/deltas.py`, saved
     in `df/repeated_measures/deltas.csv` (together with the CGPS1 and CGPS10 values). The correlation matrices of the
     CGPS1 values, the CGPS10 values and the deltas of the linked subjects are made in one run in R with
-    `Rscript repeated_measures/correlation_matrix.R pearson` (or `spearman`; needs the R package `corrplot`). The
+    `Rscript repeated_measures/correlation_matrix.R pearson` (or `spearman`; needs the R package `corrplot`). A scatter plot
+    correlation matrix of age, BSA, maximum and average thickness, MadWT, SLR, LV mass, LV blood pool volume and
+    sphericity (scatter plots below the diagonal, histograms on it, and above it one dot per pair with its area by |r| and
+    its colour by the Pearson r) is made per set with `uv run repeated_measures/scatter_correlation_matrix.py`
+    (`--sets CGPS1 CGPS10 delta`; after `deltas.py`), saved as `scatter_correlation_<set>.png` in
+    `reports/figures/repeated_measures/` and `.csv` (r, p and n per pair) in `df/repeated_measures/`. The
     bullseye plots of the change in median wall thickness (%) per AHA segment (1x4: women and men with LVH, then
     without LVH; apex greyed out) are made with `uv run repeated_measures/bullseye/bullseye_segment_delta.py`; it needs the links table,
     `CGPS10_LVH.csv` and each dataset's `output/<dataset>_0mm/statistics/statistics_thickness_per_segment.csv` and
-    `statistics_patient_summary.csv`. The change per subject on the mesh itself is made in three steps in
+    `statistics_patient_summary.csv`. The wall thickness itself per AHA segment, one value per segment (the mean over the
+    subjects of the segment's average thickness; `--statistic median_thickness` or `max_thickness`), is drawn as four
+    bullseyes (women at CGPS1 and CGPS10, then men) with `uv run repeated_measures/bullseye/bullseye_thickness.py`, from
+    the linked subjects with the segment at both examinations; saved as `bullseye_thickness_<statistic>.png` in
+    `reports/figures/repeated_measures/` and `.csv` (n, mean, SD) in `df/repeated_measures/`. The change per subject on the mesh itself is made in three steps in
     `repeated_measures/bullseye/`, which share `--n 20 --seed 0` (the same random subjects), `--subjects`, `--all` and
     `--workers`: `uv run repeated_measures/bullseye/mesh_delta.py --all --workers 8` registers CGPS10 rigidly onto
     CGPS1 with ICP, moves the CGPS10 thickness to every CGPS1 endocardial vertex along a straight line through the wall
