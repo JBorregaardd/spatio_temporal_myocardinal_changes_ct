@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import matplotlib
 
@@ -44,26 +44,22 @@ CRITICAL = FLAGGED_COLOR
 GOOD = NORMAL_COLOR
 SERIES = tuple(PALETTE[:3])
 METRIC_NAMES = {"val_Balanced_Accuracy": "balanced accuracy", "val_AUROC": "AUROC", "val_F1": "F1 (macro)"}
-VIEW_TITLES = ("en face", "long axis A (flow ↑)", "long axis B (flow ↑)")
+VIEW_TITLES = ("En face", "Long axis A", "Long axis B")
 CROP_WINDOW = (-0.75, 1.5)
 
 
 @dataclass
 class GalleryEntry:
-    """One row of the scan gallery.
+    """One row of the scan gallery. It holds no scan id, as the figure is meant for publication.
 
     Attributes:
-        title: Text above the row (scan id, labels, probability).
-        flag: Short status shown before the title, e.g. ``misclassified``; empty for none.
-        flag_color: Colour of the status text.
-        views: The labelling views, in ``VIEW_TITLES`` order; ``None`` for a missing PNG.
-        crop_slices: Mid slices of the model input in the same orientation, or empty when the crop is not available.
+        name: What the row shows, e.g. ``Reference``.
+        description: Lines below the name (manual label, prediction, probability).
+        crop_slices: Mid slices of the model input, in ``VIEW_TITLES`` order; empty when the crop is not available.
     """
 
-    title: str
-    flag: str = ""
-    flag_color: str = CRITICAL
-    views: list[Optional[np.ndarray]] = field(default_factory=list)
+    name: str
+    description: str
     crop_slices: list[np.ndarray] = field(default_factory=list)
 
 
@@ -167,44 +163,34 @@ def crop_mid_slices(crop: np.ndarray) -> list[np.ndarray]:
 
 
 def plot_scan_gallery(entries: list[GalleryEntry], out_path: Path) -> None:
-    """Plot one row per scan with the three labelling views and, when available, the model input.
-
-    The view of each column is written above the first row; above every row are its status and description.
+    """Plot one row per scan with the three central slices of the model input and its description on the left.
 
     Args:
         entries: Rows to plot.
         out_path: PNG file to write.
     """
-    with_crops = any(entry.crop_slices for entry in entries)
-    columns = 6 if with_crops else 3
-    row_height, header_height = 2.9, 0.9
-    height = row_height * len(entries) + header_height
-    figure, axes = plt.subplots(len(entries), columns, figsize=(2.6 * columns + 0.4, height), squeeze=False)
-    figure.subplots_adjust(
-        left=0.02, right=0.98, top=1 - header_height / height, bottom=0.15 / height, wspace=0.06, hspace=0.45
+    figure, axes = plt.subplots(
+        len(entries), 3, figsize=(8.2, 2.1 * len(entries) + 0.4), squeeze=False, layout="constrained"
     )
-    renderer = figure.canvas.get_renderer()
-    for row_index, entry in enumerate(entries):
-        top = axes[row_index, 0].get_position().y1 + (0.62 if row_index == 0 else 0.1) / height
-        flag = figure.text(0.02, top, entry.flag, color=entry.flag_color, fontweight="bold", va="bottom")
-        offset = flag.get_window_extent(renderer).width / figure.bbox.width + (0.008 if entry.flag else 0)
-        figure.text(0.02 + offset, top, entry.title, color=TEXT_COLOR, va="bottom")
-        images = [(view, None, "upper") for view in entry.views]
-        images += [(crop_slice, CROP_WINDOW, "lower") for crop_slice in entry.crop_slices]
-        for column, axis in enumerate(axes[row_index]):
+    for entry, row_axes in zip(entries, axes):
+        for column, axis in enumerate(row_axes):
             axis.set_xticks([])
             axis.set_yticks([])
+            axis.set_box_aspect(1)
             for spine in axis.spines.values():
                 spine.set_visible(False)
-            if column < len(images) and images[column][0] is not None:
-                image, window, origin = images[column]
-                vmin, vmax = window if window else (None, None)
-                axis.imshow(image, cmap="gray", vmin=vmin, vmax=vmax, origin=origin)
+            if entry.crop_slices:
+                axis.imshow(
+                    entry.crop_slices[column], cmap="gray", vmin=CROP_WINDOW[0], vmax=CROP_WINDOW[1], origin="lower"
+                )
             else:
-                axis.text(0.5, 0.5, "Not available", ha="center", va="center", color=MUTED_COLOR, fontsize=FONT_SIZE)
-            if row_index == 0:
-                prefix = "Labelling" if column < 3 else "Model input"
-                axis.xaxis.set_label_position("top")
-                axis.set_xlabel(f"{prefix}:\n{VIEW_TITLES[column % 3]}", fontsize=FONT_SIZE, labelpad=4)
+                axis.text(0.5, 0.5, "Not available", ha="center", va="center", color=MUTED_COLOR, fontsize=FONT_SIZE,
+                          transform=axis.transAxes)  # fmt: skip
+        label = {"xycoords": "axes fraction", "textcoords": "offset points", "ha": "left", "color": TEXT_COLOR}
+        row_axes[0].annotate(entry.name, (0, 0.5), (-150, 22), va="bottom", fontweight="bold", **label)
+        row_axes[0].annotate(entry.description, (0, 0.5), (-150, 18), va="top", linespacing=1.4, **label)
+    for axis, title in zip(axes[0], VIEW_TITLES):
+        axis.xaxis.set_label_position("top")
+        axis.set_xlabel(title)
     figure.savefig(out_path)
     plt.close(figure)
