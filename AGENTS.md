@@ -137,8 +137,8 @@
     CGPS1 values, the CGPS10 values and the deltas of the linked subjects are made in one run in R with
     `Rscript repeated_measures/correlation_matrix.R pearson` (or `spearman`; needs the R package `corrplot`). The change of LV
     mass, MadWT and LV blood pool volume is plotted against age, BSA (CGPS10) and the CGPS1 sphericity, maximum, median
-    (`lvm_median_thickness_mm` of the patient summary) and MadWT thickness (one grid of 3 x 6 scatter plots, points by
-    sex, with the Pearson r; ΔMadWT against its own baseline left out) with
+    (`lvm_median_thickness_mm` of the patient summary) and MadWT thickness (one grid of 3 x 6 scatter plots, one point
+    per subject, with the Pearson r; ΔMadWT against its own baseline left out) with
     `uv run repeated_measures/scatter_correlation_matrix.py` (after `deltas.py`), saved as `scatter_correlation.png` in
     `reports/figures/repeated_measures/` and `.csv` (r and n per panel) in `df/repeated_measures/`. The
     bullseye plots of the change in median wall thickness (%) per AHA segment (1x4: women and men with LVH, then
