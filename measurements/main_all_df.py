@@ -34,6 +34,7 @@ ROW_LABELS = {
     "ejection_fraction": "LV ejection fraction (%)",
     "Sphericity_index": "Volumetric sphericity index",
     "lvm_average_thickness_mm": "Average thickness (mm)",
+    "lvm_median_thickness_mm": "Median thickness (mm)",
     "lvm_max_thickness_mm": "Max thickness (mm)",
     "MadWT_mm": "MadWT (mm)",
     "SLR": "Septal-to-lateral ratio",

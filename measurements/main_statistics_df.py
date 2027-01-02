@@ -84,6 +84,7 @@ PATIENT_FIELDS = [
     "bsa_m2",
     "lvm_max_thickness_mm",
     "lvm_average_thickness_mm",
+    "lvm_median_thickness_mm",
     "MadWT_mm",
     "SLR",
     "lvm_volume_ml",
@@ -234,8 +235,8 @@ def demographics_coverage(table: pd.DataFrame) -> str:
     return ", ".join(f"{field} {int(table[field].notna().sum())}/{len(table)}" for field in DEMOGRAPHIC_FIELDS)
 
 
-def average_thickness(patient_dir: str) -> float:
-    """Mean of all wall thickness measurements in AHA segments 1-16 of one patient.
+def wall_thickness_values(patient_dir: str) -> list[float]:
+    """All wall thickness measurements in AHA segments 1-16 of one patient.
 
     The apex (segment 17) is left out, as its thickness differs markedly from the other segments.
 
@@ -243,12 +244,37 @@ def average_thickness(patient_dir: str) -> float:
         patient_dir: The patient's output folder from the LVM thickness pipeline.
 
     Returns:
-        Average thickness in mm, NaN if there are no measurements.
+        The thickness values in mm.
     """
     with open(os.path.join(patient_dir, "thickness.json")) as f:
         thickness = {int(float(segment)): values for segment, values in json.load(f).items()}
-    values = [value for segment in WALL_THICKNESS_SEGMENTS for value in thickness.get(segment, [])]
+    return [value for segment in WALL_THICKNESS_SEGMENTS for value in thickness.get(segment, [])]
+
+
+def average_thickness(patient_dir: str) -> float:
+    """Mean of all wall thickness measurements in AHA segments 1-16 of one patient.
+
+    Args:
+        patient_dir: The patient's output folder from the LVM thickness pipeline.
+
+    Returns:
+        Average thickness in mm, NaN if there are no measurements.
+    """
+    values = wall_thickness_values(patient_dir)
     return float(np.mean(values)) if values else np.nan
+
+
+def median_thickness(patient_dir: str) -> float:
+    """Median of all wall thickness measurements in AHA segments 1-16 of one patient.
+
+    Args:
+        patient_dir: The patient's output folder from the LVM thickness pipeline.
+
+    Returns:
+        Median thickness in mm, NaN if there are no measurements.
+    """
+    values = wall_thickness_values(patient_dir)
+    return float(np.median(values)) if values else np.nan
 
 
 def recorded_segmentation_path(patient_dir: str) -> str | None:
@@ -344,6 +370,7 @@ def measure_patient(
                 [thickness[f"segment_{segment}_median_mm"] for segment in WALL_THICKNESS_SEGMENTS]
             ),
             "lvm_average_thickness_mm": average_thickness(patient_dir),
+            "lvm_median_thickness_mm": median_thickness(patient_dir),
             "MadWT_mm": madwt(patient_dir),
             "SLR": septal_lateral_ratio(patient_dir),
             "lvm_volume_ml": myocardium["lvm_volume_ml"],

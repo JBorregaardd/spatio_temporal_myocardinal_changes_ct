@@ -32,6 +32,7 @@ FEATURES = [
     "bsa_m2",
     "lvm_max_thickness_mm",
     "lvm_average_thickness_mm",
+    "lvm_median_thickness_mm",
     "MadWT_mm",
     "SLR",
     "lvm_volume_ml",
@@ -102,10 +103,15 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Compute the change of each feature from CGPS1 to CGPS10 per subject.")
     parser.add_argument("--links", default=None, help=f"Links table (default: <PROJECT_ROOT>/df/{LINKS_FILE}).")
-    parser.add_argument("--aorta-exclusion-mm", type=float, default=AORTA_EXCLUSION_MM,
-                        help=f"Aortic exclusion distance of the runs (default: {AORTA_EXCLUSION_MM}).")
-    parser.add_argument("--output-dir", default=None,
-                        help="Parent of the run folders (default: <PROJECT_ROOT>/output).")
+    parser.add_argument(
+        "--aorta-exclusion-mm",
+        type=float,
+        default=AORTA_EXCLUSION_MM,
+        help=f"Aortic exclusion distance of the runs (default: {AORTA_EXCLUSION_MM}).",
+    )
+    parser.add_argument(
+        "--output-dir", default=None, help="Parent of the run folders (default: <PROJECT_ROOT>/output)."
+    )
     args = parser.parse_args()
 
     links_path = Path(args.links) if args.links else Path(root) / "df" / LINKS_FILE
@@ -124,7 +130,9 @@ if __name__ == "__main__":
         summaries[dataset] = read_ids(summary_path, ["patient_id"])
         missing = [column for column in ["sex", *FEATURES] if column not in summaries[dataset].columns]
         if missing:
-            raise SystemExit(f"Columns {missing} not in {summary_path}.")
+            raise SystemExit(
+                f"Columns {missing} not in {summary_path}.\nRun measurements/main_statistics_df.py --dataset {dataset}."
+            )
 
     table = delta_table(summaries, links, FEATURES)
     print(f"{len(table)} of {len(links)} linked subjects are in both patient summaries.")

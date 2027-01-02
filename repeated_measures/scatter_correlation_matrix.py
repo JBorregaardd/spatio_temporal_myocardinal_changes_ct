@@ -1,16 +1,16 @@
 #################################################################################################################################################
-# This script draws a scatter plot correlation matrix of the patient summary features of the subjects linked between CGPS1 and CGPS10:
-# age, BSA, maximum and average wall thickness, MadWT, SLR, LV mass, LV blood pool volume and sphericity index. The diagonal names each
-# feature (short name and unit), the lower triangle has the scatter plot of each pair (one point per subject, with the least-squares
-# line; no ticks, as the matrix is made at page width) and the upper triangle one dot per pair, whose area grows with the absolute Pearson
-# correlation and whose colour gives its sign and size (DIVERGING_CMAP: blue negative, vermilion positive), with r written on it.
-# Each correlation uses the subjects with both values (pairwise complete observations).
-# It reads <PROJECT_ROOT>/df/repeated_measures/deltas.csv, made by repeated_measures/deltas.py, and makes one figure per set: the values at
-# CGPS1, at CGPS10 and the change (CGPS10 - CGPS1). The figures are saved in
-# <PROJECT_ROOT>/reports/figures/repeated_measures/scatter_correlation_<set>.png and r, p and n of every pair in
-# <PROJECT_ROOT>/df/repeated_measures/scatter_correlation_<set>.csv.
-# Short names: MaxWT and AvgWT maximum and average wall thickness, LVM LV mass, LVV LV blood pool volume, SI sphericity index.
-# e.g. uv run repeated_measures/scatter_correlation_matrix.py   (or --sets CGPS10)
+# This script draws, for the subjects linked between CGPS1 and CGPS10, the change (CGPS10 - CGPS1) of LV mass, MadWT and LV blood pool
+# volume against what might explain it: age at CGPS1, BSA (only measured at CGPS10) and the sphericity index, maximum, median and MadWT
+# wall thickness at CGPS1. The figure has two blocks of 3 x 3 scatter plots (top: age, BSA and sphericity; bottom: the CGPS1 wall
+# thickness), one point per subject coloured by sex, with the least-squares line of all subjects, a line at no change and the Pearson r,
+# starred when its Holm-adjusted p (over all panels) is below 0.05. The change of MadWT against its own CGPS1 value is left out, as
+# measurement error alone makes that correlation negative (regression to the mean).
+# It reads <PROJECT_ROOT>/df/repeated_measures/deltas.csv, made by repeated_measures/deltas.py, and saves the figure in
+# <PROJECT_ROOT>/reports/figures/repeated_measures/scatter_correlation.png and r, p, the Holm-adjusted p and n of every panel in
+# <PROJECT_ROOT>/df/repeated_measures/scatter_correlation.csv.
+# Short names: LVM LV mass, LVV LV blood pool volume, SI sphericity index, MaxWT, MedWT and MadWT maximum, median and median absolute
+# deviation of the wall thickness.
+# e.g. uv run repeated_measures/scatter_correlation_matrix.py
 #################################################################################################################################################
 
 import os
@@ -24,10 +24,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.cm import ScalarMappable  # noqa: E402
-from matplotlib.colors import Normalize  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Circle  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 from scipy import stats  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -40,8 +38,7 @@ from deltas import DELTAS_FILE  # noqa: E402
 from lvh_classifier import LVH_FOLDER  # noqa: E402
 from pipeline import load_environment  # noqa: E402
 from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
-    BACKGROUND,
-    DIVERGING_CMAP,
+    FONT_SIZE,
     MUTED_COLOR,
     PAGE_WIDTH_INCHES,
     PALETTE,
@@ -49,194 +46,175 @@ from spatio_temporal_myocardinal_changes_ct.plot_style import (  # noqa: E402
     apply_style,
 )
 
-FEATURES = {
-    "age": "Age\n(years)",
-    "bsa_m2": "BSA\n(m²)",
-    "lvm_max_thickness_mm": "MaxWT\n(mm)",
-    "lvm_average_thickness_mm": "AvgWT\n(mm)",
-    "MadWT_mm": "MadWT\n(mm)",
-    "SLR": "SLR",
-    "lvm_g": "LVM\n(g)",
-    "lv_blood_pool_volume_ml": "LVV\n(mL)",
-    "Sphericity_index": "SI",
+PREDICTOR_BLOCKS = [
+    {
+        "age_CGPS1": "Age at CGPS1\n(years)",
+        "bsa_m2_CGPS10": "BSA at CGPS10\n(m²)",
+        "Sphericity_index_CGPS1": "SI at CGPS1",
+    },
+    {
+        "lvm_max_thickness_mm_CGPS1": "MaxWT at CGPS1\n(mm)",
+        "lvm_median_thickness_mm_CGPS1": "MedWT at CGPS1\n(mm)",
+        "MadWT_mm_CGPS1": "MadWT at CGPS1\n(mm)",
+    },
+]
+PREDICTORS = {column: label for block in PREDICTOR_BLOCKS for column, label in block.items()}
+OUTCOMES = {
+    "delta_lvm_g": "ΔLVM\n(g)",
+    "delta_MadWT_mm": "ΔMadWT\n(mm)",
+    "delta_lv_blood_pool_volume_ml": "ΔLVV\n(mL)",
 }
-SETS = {"CGPS1": "{}_CGPS1", "CGPS10": "{}_CGPS10", "delta": "delta_{}"}
+OWN_BASELINE = {("MadWT_mm_CGPS1", "delta_MadWT_mm")}
+SEX_GROUPS = {1: ("Women", PALETTE[0]), 0: ("Men", PALETTE[1])}
+ALPHA = 0.05
+TEXT_ROOM = 0.3
 FIGURE_FOLDER = os.path.join("reports", "figures", "repeated_measures")
 OUTPUT_NAME = "scatter_correlation"
-FIGURE_SIZE = (PAGE_WIDTH_INCHES, PAGE_WIDTH_INCHES)
-MAX_DOT_RADIUS = 0.48
+FIGURE_SIZE = (PAGE_WIDTH_INCHES, 8.5)
 
 
-def set_values(table: pd.DataFrame, set_name: str, features: list[str]) -> pd.DataFrame:
-    """The feature values of one set, one column per feature named without the set's prefix or suffix.
+def holm(p_values: pd.Series) -> pd.Series:
+    """Holm-adjusted p-values; missing p-values stay missing and are not counted.
+
+    Args:
+        p_values: Unadjusted p-values.
+
+    Returns:
+        The adjusted p-values in the same order.
+    """
+    valid = p_values.dropna().sort_values()
+    m = len(valid)
+    adjusted = np.minimum(1, np.maximum.accumulate(valid.to_numpy() * (m - np.arange(m))))
+    return pd.Series(adjusted, index=valid.index).reindex(p_values.index)
+
+
+def correlations(table: pd.DataFrame) -> pd.DataFrame:
+    """Pearson correlation of every outcome with every predictor, except an outcome with its own baseline.
 
     Args:
         table: Table from ``repeated_measures/deltas.py``.
-        set_name: ``CGPS1``, ``CGPS10`` or ``delta``.
-        features: Feature names without prefix or suffix.
 
     Returns:
-        One row per subject and one column per feature.
-    """
-    columns = {SETS[set_name].format(feature): feature for feature in features}
-    missing = [column for column in columns if column not in table.columns]
-    if missing:
-        raise SystemExit(f"Columns {missing} not in the deltas table. Rerun repeated_measures/deltas.py.")
-    return table[list(columns)].rename(columns=columns).apply(pd.to_numeric, errors="coerce")
-
-
-def pairwise_pearson(values: pd.DataFrame) -> pd.DataFrame:
-    """Pearson correlation, p-value and number of subjects of every pair of features (pairwise complete).
-
-    Args:
-        values: One row per subject and one column per feature.
-
-    Returns:
-        One row per pair (``feature_x`` before ``feature_y`` in the column order) with ``r``, ``p`` and ``n``.
+        One row per panel with ``predictor``, ``outcome``, ``r``, ``p``, ``p_holm`` and ``n`` (subjects with both values).
     """
     rows = []
-    columns = list(values.columns)
-    for i, feature_x in enumerate(columns):
-        for feature_y in columns[i + 1 :]:
-            pair = values[[feature_x, feature_y]].dropna()
+    for outcome in OUTCOMES:
+        for predictor in PREDICTORS:
+            if (predictor, outcome) in OWN_BASELINE:
+                continue
+            pair = table[[predictor, outcome]].apply(pd.to_numeric, errors="coerce").dropna()
             r, p = np.nan, np.nan
-            if len(pair) > 2 and pair[feature_x].nunique() > 1 and pair[feature_y].nunique() > 1:
-                r, p = stats.pearsonr(pair[feature_x], pair[feature_y])
-            rows.append({"feature_x": feature_x, "feature_y": feature_y, "r": r, "p": p, "n": len(pair)})
-    return pd.DataFrame(rows)
+            if len(pair) > 2 and pair[predictor].nunique() > 1 and pair[outcome].nunique() > 1:
+                r, p = stats.pearsonr(pair[predictor], pair[outcome])
+            rows.append({"predictor": predictor, "outcome": outcome, "r": r, "p": p, "n": len(pair)})
+    result = pd.DataFrame(rows)
+    result["p_holm"] = holm(result["p"])
+    return result[["predictor", "outcome", "r", "p", "p_holm", "n"]]
 
 
-def axis_limits(values: pd.Series, padding: float = 0.05) -> tuple[float, float]:
-    """Axis range of a feature: its range with a margin on both sides.
+def axis_limits(values: pd.Series, padding: float = 0.05, top: float | None = None) -> tuple[float, float]:
+    """Axis range of a variable: its range with a margin on both sides.
 
     Args:
-        values: Values of the feature.
+        values: Values of the variable.
         padding: Margin as a share of the range.
+        top: Margin above the range as a share of it, to leave room for text (default: ``padding``).
 
     Returns:
         The lower and upper limit.
     """
+    values = pd.to_numeric(values, errors="coerce")
     low, high = values.min(), values.max()
     if not np.isfinite(low) or not np.isfinite(high):
         return 0.0, 1.0
-    margin = (high - low) * padding or abs(low) * padding or 1.0
-    return low - margin, high + margin
+    span = (high - low) or abs(low) or 1.0
+    return low - span * padding, high + span * (padding if top is None else top)
 
 
-def correlation_label(r: float) -> str:
-    """The correlation written on its dot, with two decimals and without the leading zero (e.g. -.17)."""
-    return f"{r:.2f}".replace("0.", ".", 1)
-
-
-def draw_dot(ax: plt.Axes, r: float, norm: Normalize) -> None:
-    """Draw the correlation of a pair as a dot whose area grows with |r| and whose colour gives r, with r on it.
-
-    Args:
-        ax: Axis of the upper-triangle cell.
-        r: Pearson correlation, or NaN when it could not be computed.
-        norm: Colour normalisation from -1 to 1.
-    """
-    ax.set_axis_off()
-    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+def correlation_label(r: float, p_holm: float) -> str:
+    """The correlation written in a panel, e.g. ``r = −0.31*`` (star when the Holm-adjusted p is below ``ALPHA``)."""
     if not np.isfinite(r):
-        ax.text(0.5, 0.5, "–", ha="center", va="center")
-        return
-    ax.add_patch(Circle((0.5, 0.5), MAX_DOT_RADIUS * np.sqrt(abs(r)), color=DIVERGING_CMAP(norm(r)), linewidth=0))
-    ax.text(0.5, 0.5, correlation_label(r), ha="center", va="center", color=BACKGROUND if abs(r) >= 0.5 else TEXT_COLOR)
+        return "r = –"
+    star = "*" if np.isfinite(p_holm) and p_holm < ALPHA else ""
+    return f"r = {round(r, 2) + 0.0:.2f}{star}".replace("-", "−")
 
 
-def draw_scatter(ax: plt.Axes, values: pd.DataFrame, feature_x: str, feature_y: str) -> None:
-    """Draw the scatter plot of a pair of features with its least-squares line, without ticks.
+def draw_panel(ax: plt.Axes, table: pd.DataFrame, predictor: str, outcome: str, label: str) -> None:
+    """Draw one outcome against one predictor: subjects by sex, least-squares line, no-change line and r.
 
     Args:
-        ax: Axis of the lower-triangle cell.
-        values: One row per subject and one column per feature.
-        feature_x: Feature on the x axis.
-        feature_y: Feature on the y axis.
+        ax: Axis of the panel.
+        table: Table from ``repeated_measures/deltas.py``.
+        predictor: Column on the x axis.
+        outcome: Column on the y axis.
+        label: Correlation text written in the upper left corner.
     """
-    pair = values[[feature_x, feature_y]].dropna()
-    limits_x = axis_limits(values[feature_x])
-    ax.scatter(pair[feature_x], pair[feature_y], s=3, color=PALETTE[0], alpha=0.5, linewidths=0)
-    if len(pair) > 2 and pair[feature_x].nunique() > 1:
-        slope, intercept = np.polyfit(pair[feature_x], pair[feature_y], 1)
-        line_x = np.array(limits_x)
-        ax.plot(line_x, intercept + slope * line_x, color=MUTED_COLOR, linewidth=1)
-    ax.set(xlim=limits_x, ylim=axis_limits(values[feature_y]), xticks=[], yticks=[])
+    ax.axhline(0, color=MUTED_COLOR, linestyle="--", linewidth=0.8, zorder=1)
+    pair = table[[predictor, outcome, "sex"]].apply(pd.to_numeric, errors="coerce").dropna(subset=[predictor, outcome])
+    for code, (_, color) in SEX_GROUPS.items():
+        group = pair[pair["sex"] == code]
+        ax.scatter(group[predictor], group[outcome], s=8, color=color, alpha=0.6, linewidths=0, zorder=2)
+    unknown = pair[~pair["sex"].isin(list(SEX_GROUPS))]
+    ax.scatter(unknown[predictor], unknown[outcome], s=8, color=MUTED_COLOR, alpha=0.6, linewidths=0, zorder=2)
+    if len(pair) > 2 and pair[predictor].nunique() > 1:
+        slope, intercept = np.polyfit(pair[predictor], pair[outcome], 1)
+        line_x = np.array(ax.get_xlim())
+        ax.plot(line_x, intercept + slope * line_x, color=TEXT_COLOR, linewidth=1.2, zorder=3)
+    ax.text(0.04, 0.96, label, transform=ax.transAxes, ha="left", va="top", fontsize=FONT_SIZE)
 
 
-def correlation_figure(values: pd.DataFrame, correlations: pd.DataFrame, labels: dict[str, str]) -> plt.Figure:
-    """Scatter plot correlation matrix: names on, scatter plots below and correlation dots above the diagonal.
+def correlation_figure(table: pd.DataFrame, correlation_table: pd.DataFrame) -> plt.Figure:
+    """Two blocks of 3 x 3 scatter plots: the outcomes in the rows and the predictors of the block in the columns.
 
     Args:
-        values: One row per subject and one column per feature.
-        correlations: Table from ``pairwise_pearson`` of the same values.
-        labels: Short name and unit of each feature, written on the diagonal.
+        table: Table from ``repeated_measures/deltas.py``.
+        correlation_table: Table from ``correlations``.
 
     Returns:
         The figure, made at the page width so the style's font sizes are the printed sizes.
     """
-    features = list(values.columns)
-    n = len(features)
-    lookup = {}
-    for row in correlations.itertuples():
-        lookup[(row.feature_x, row.feature_y)] = lookup[(row.feature_y, row.feature_x)] = row.r
-    norm = Normalize(-1, 1)
-
-    figure, axes = plt.subplots(n, n, figsize=FIGURE_SIZE, layout="constrained")
-    figure.get_layout_engine().set(wspace=0, hspace=0, w_pad=0.01, h_pad=0.01)
-    for i, feature_y in enumerate(features):
-        for j, feature_x in enumerate(features):
-            ax = axes[i, j]
-            if i < j:
-                draw_dot(ax, lookup.get((feature_x, feature_y), np.nan), norm)
-            elif i == j:
-                ax.set_axis_off()
-                text = labels[feature_x] if values[feature_x].notna().any() else f"{labels[feature_x]}\nno data"
-                ax.text(0.5, 0.5, text, ha="center", va="center", transform=ax.transAxes, fontweight="bold")
-            else:
-                draw_scatter(ax, values, feature_x, feature_y)
-
-    colorbar = figure.colorbar(
-        ScalarMappable(norm, DIVERGING_CMAP), ax=axes, location="right", shrink=0.6, aspect=25, pad=0.02
-    )
-    colorbar.set_ticks([-1, -0.5, 0, 0.5, 1])
-    colorbar.set_label("Pearson correlation coefficient r")
-    colorbar.outline.set_visible(False)
+    lookup = {(row.predictor, row.outcome): (row.r, row.p_holm) for row in correlation_table.itertuples()}
+    n_rows = len(OUTCOMES) * len(PREDICTOR_BLOCKS)
+    n_columns = max(len(block) for block in PREDICTOR_BLOCKS)
+    figure, axes = plt.subplots(n_rows, n_columns, figsize=FIGURE_SIZE, layout="constrained")
+    for b, block in enumerate(PREDICTOR_BLOCKS):
+        for i, (outcome, outcome_label) in enumerate(OUTCOMES.items()):
+            row = b * len(OUTCOMES) + i
+            for j, (predictor, predictor_label) in enumerate(block.items()):
+                ax = axes[row, j]
+                ax.set(xlim=axis_limits(table[predictor]), ylim=axis_limits(table[outcome], top=TEXT_ROOM))
+                ax.xaxis.set_major_locator(MaxNLocator(nbins=3, steps=[1, 2, 5, 10]))
+                ax.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 5, 10]))
+                if (predictor, outcome) in OWN_BASELINE:
+                    ax.text(0.5, 0.5, "Own baseline", transform=ax.transAxes, ha="center", va="center")
+                else:
+                    draw_panel(ax, table, predictor, outcome, correlation_label(*lookup[(predictor, outcome)]))
+                ax.tick_params(labelbottom=i == len(OUTCOMES) - 1, labelleft=j == 0)
+                if i == len(OUTCOMES) - 1:
+                    ax.set_xlabel(predictor_label)
+                if j == 0:
+                    ax.set_ylabel(outcome_label)
 
     handles = [
-        Line2D([], [], marker="o", linestyle="", color=PALETTE[0], alpha=0.5, markersize=5, label="Subject"),
-        Line2D([], [], color=MUTED_COLOR, linewidth=1, label="Least-squares line"),
-        Line2D(
-            [],
-            [],
-            marker="o",
-            linestyle="",
-            color=DIVERGING_CMAP(norm(0.5)),
-            markersize=12,
-            label="r (dot area ∝ |r|)",
-        ),
+        Line2D([], [], marker="o", linestyle="", color=color, alpha=0.6, markersize=5, label=name)
+        for name, color in SEX_GROUPS.values()
     ]
-    figure.legend(
-        handles=handles,
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0),
-        ncol=len(handles),
-        handletextpad=0.3,
-        columnspacing=1,
-    )
+    if not pd.to_numeric(table["sex"], errors="coerce").isin(list(SEX_GROUPS)).all():
+        handles.append(Line2D([], [], marker="o", linestyle="", color=MUTED_COLOR, markersize=5, label="Sex unknown"))
+    handles += [
+        Line2D([], [], color=TEXT_COLOR, linewidth=1.2, label="Least-squares line"),
+        Line2D([], [], color=MUTED_COLOR, linestyle="--", linewidth=0.8, label="No change"),
+        Line2D([], [], marker="$*$", linestyle="", color=TEXT_COLOR, markersize=8, label="Holm-adjusted p < 0.05"),
+    ]
+    figure.legend(handles=handles, loc="outside lower center", ncol=3, handletextpad=0.3, columnspacing=1)
     return figure
 
 
 if __name__ == "__main__":
     root, _ = load_environment()
 
-    parser = argparse.ArgumentParser(description="Scatter plot correlation matrix of the patient summary features.")
-    parser.add_argument(
-        "--sets",
-        nargs="+",
-        choices=list(SETS),
-        default=list(SETS),
-        help="Values to correlate: at CGPS1, at CGPS10 and/or the change (default: all three).",
+    parser = argparse.ArgumentParser(
+        description="Change of LV mass, MadWT and LV volume against age, BSA and CGPS1 values."
     )
     parser.add_argument(
         "--deltas", default=None, help=f"Deltas table (default: <PROJECT_ROOT>/{LVH_FOLDER}/{DELTAS_FILE})."
@@ -248,24 +226,26 @@ if __name__ == "__main__":
         raise SystemExit(f"Deltas not found: {deltas_path}\nRun repeated_measures/deltas.py first.")
     table = pd.read_csv(deltas_path)
     print(f"Read {len(table)} subjects from {deltas_path}")
+    missing = [column for column in ["sex", *PREDICTORS, *OUTCOMES] if column not in table.columns]
+    if missing:
+        raise SystemExit(
+            f"Columns {missing} not in the deltas table. Rerun measurements/main_statistics_df.py for both datasets "
+            "and then repeated_measures/deltas.py."
+        )
 
     apply_style()
+    correlation_table = correlations(table)
+    print(correlation_table.round(3).to_string(index=False))
+
     table_folder = Path(root) / LVH_FOLDER
+    table_path = table_folder / f"{OUTPUT_NAME}.csv"
+    correlation_table.round(4).to_csv(table_path, index=False)
+    print(f"Table saved to: {table_path}")
+
     figure_folder = Path(root) / FIGURE_FOLDER
     figure_folder.mkdir(parents=True, exist_ok=True)
-    for set_name in args.sets:
-        values = set_values(table, set_name, list(FEATURES))
-        labels = FEATURES if set_name != "delta" else {key: f"Δ{label}" for key, label in FEATURES.items()}
-        correlations = pairwise_pearson(values)
-        print(f"\n{set_name}: subjects with a value per feature")
-        print(values.notna().sum().to_string())
-
-        table_path = table_folder / f"{OUTPUT_NAME}_{set_name}.csv"
-        correlations.round(4).to_csv(table_path, index=False)
-        print(f"Table saved to: {table_path}")
-
-        figure = correlation_figure(values, correlations, labels)
-        figure_path = figure_folder / f"{OUTPUT_NAME}_{set_name}.png"
-        figure.savefig(figure_path)
-        plt.close(figure)
-        print(f"Figure saved to: {figure_path}")
+    figure = correlation_figure(table, correlation_table)
+    figure_path = figure_folder / f"{OUTPUT_NAME}.png"
+    figure.savefig(figure_path)
+    plt.close(figure)
+    print(f"Figure saved to: {figure_path}")
