@@ -19,17 +19,7 @@ from scatter_correlation_matrix import (  # noqa: E402
     PREDICTORS,
     correlation_label,
     correlations,
-    holm,
 )
-
-
-def test_holm_adjusts_in_order_and_keeps_missing():
-    """Holm multiplies the sorted p-values by m, m - 1, ..., keeps them monotone and leaves NaN out."""
-    adjusted = holm(pd.Series([0.01, np.nan, 0.04, 0.03]))
-    assert adjusted.tolist()[0] == pytest.approx(0.03)
-    assert np.isnan(adjusted[1])
-    assert adjusted[2] == pytest.approx(0.06)
-    assert adjusted[3] == pytest.approx(0.06)
 
 
 def test_correlations_leave_out_own_baseline():
@@ -42,15 +32,15 @@ def test_correlations_leave_out_own_baseline():
     assert not any((row.predictor, row.outcome) in OWN_BASELINE for row in result.itertuples())
     perfect = result[(result["predictor"] == "age_CGPS1") & (result["outcome"] == "delta_lvm_g")].iloc[0]
     assert perfect["r"] == pytest.approx(1)
-    assert perfect["p_holm"] < 0.05
     assert (result["n"] == 30).all()
+    assert list(result.columns) == ["predictor", "outcome", "r", "n"]
 
 
 def test_correlation_label():
-    """The label has two decimals, a minus sign, no negative zero and a star when significant."""
-    assert correlation_label(-0.314, 0.01) == "r = −0.31*"
-    assert correlation_label(-0.001, 0.9) == "r = 0.00"
-    assert correlation_label(np.nan, np.nan) == "r = –"
+    """The label has two decimals, no leading zero, a minus sign and no negative zero."""
+    assert correlation_label(-0.314) == "r = −.31"
+    assert correlation_label(-0.001) == "r = .00"
+    assert correlation_label(np.nan) == "r = –"
 
 
 def test_median_thickness_of_segments_1_to_16(tmp_path):
